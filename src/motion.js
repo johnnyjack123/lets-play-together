@@ -159,20 +159,23 @@ export function moveCar(p, road, steer, top, dt) {
  *
  * @param {any} p - Figure with x, y, vx, vy, speed, radius, dash, dx and dy; modified in place.
  * @param {number[]} direction - Wanted direction with a length from 0 to 1.
- * @param {{w: number, h: number, tile: number, cells: string, slip: boolean}} map - Tiles, `#` is solid.
+ * @param {{w: number, h: number, tile: number, cells: string, slip: boolean}} map - Tiles, see `WALKABLE` in `crypt-map.js`.
  * @param {number} dt - Time step in seconds.
  */
 export function moveHero(p, [sx, sy], map, dt) {
+  const cell = (x, y) => map.cells[Math.floor(y / map.tile) * map.w + Math.floor(x / map.tile)] ?? '#';
   if (p.dash > 0) {
     p.dash -= dt;
     p.vx = p.dx * 820;
     p.vy = p.dy * 820;
   } else {
     const follow = 1 - Math.exp(-(map.slip ? 2.6 : 17) * dt);
-    p.vx += (sx * p.speed - p.vx) * follow;
-    p.vy += (sy * p.speed - p.vy) * follow;
+    // Sludge holds everybody back, only a roll gets through at full speed.
+    const speed = p.speed * (cell(p.x, p.y) === '~' ? 0.55 : 1);
+    p.vx += (sx * speed - p.vx) * follow;
+    p.vy += (sy * speed - p.vy) * follow;
   }
-  const solid = (x, y) => map.cells[Math.floor(y / map.tile) * map.w + Math.floor(x / map.tile)] !== '.';
+  const solid = (x, y) => !'.=~^'.includes(cell(x, y));
   const r = p.radius;
   const blocked = (x, y) => solid(x - r, y - r) || solid(x + r, y - r) || solid(x - r, y + r) || solid(x + r, y + r);
   // One axis after the other, so figures slide along walls instead of sticking to them.
