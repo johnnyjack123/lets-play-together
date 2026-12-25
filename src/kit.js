@@ -147,6 +147,7 @@ export function createKit(createQr, options) {
           store.set('sessionStorage', 'rs-rejoin', location.pathname);
         }
         location.reload();
+        return;
       }
       kit.server = message;
       if (store.get('sessionStorage', 'rs-rejoin') === location.pathname) {
