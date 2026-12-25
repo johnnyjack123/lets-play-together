@@ -11,7 +11,7 @@ Eine Sammlung von Browserspielen für 1 bis 16 Leute im selben Netzwerk. Braucht
 | SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten = Bremse | A/D, S, Leertaste |
 | TIEFER | Alle graben zusammen ein endloses Loch, mit Skilltree und Bossen | Block antippen, leuchtende Stellen treffen | Klick oder Leertaste, T = Skilltree |
 | HÖHER | Luftschiff zum Mond: 4 Stationen, 12 Etappen, gemeinsame knappe Kasse | je Station tippen | Maus, 1 bis 4 = Station |
-| KELLERKINDER | Dungeon Crawler im Team mit Klassen, Karten und dauerhaften Upgrades | Daumen = laufen, rechts Fähigkeit und Rolle | WASD, E, Leertaste |
+| KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades | Daumen = laufen, rechts Fähigkeit und Rolle | WASD, E, Leertaste |
 | KRACHKAPELLE | Gemeinsamer Loop aus fünf Instrumenten, Soundboard und Publikumswünsche | Felder antippen oder ziehen | Maus, 1 bis 0 = Soundboard |
 
 **Kippen zum Lenken:** Handys geben den Bewegungssensor nur über HTTPS frei. Der Server bietet das auf Port 3443 mit einem selbst erzeugten Zertifikat an, deshalb kommt einmal pro Serverstart eine Browserwarnung.

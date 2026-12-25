@@ -8,17 +8,19 @@ export const cryptPage = gamePage({
   shadow: '#4b2a9c',
   tag: 'Je tiefer der Keller, desto komischer die Untermieter.',
   button: 'Licht an und runter',
-  help: 'Links Daumen = laufen, Angriffe gehen von allein. Rechts: Fähigkeit und Rolle<br>PC: WASD, Leertaste = Rolle, E oder Klick = Fähigkeit, 1 bis 4 = Karte',
+  help: 'Links Daumen = laufen, Angriffe gehen von allein. Rechts: Fähigkeit und Rolle<br>PC: WASD, Leertaste = Rolle, E oder Klick = Fähigkeit, 1 bis 4 = Karte, R = neu mischen',
   css: `:root { --night: #0d0a16; --card: rgba(26, 19, 44, .9); }
 h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #go { color: #170a33; }
 #scores { display: none; }
-#banner { top: 25% !important; }
+#banner { top: 23% !important; } #banner .head { font-size: clamp(20px, 5.4vw, 40px) !important; } #banner .sub { font-size: clamp(13px, 3.4vw, 18px) !important; max-width: 86vw; margin-inline: auto; }
 #feed { top: 208px; }
 #purse { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 12px; pointer-events: none; }
 #floor { font-size: 21px; } #gold { font-size: 15px; } #level { font-size: 13px; }
 #xp { width: 130px; height: 8px; margin-top: 4px; border-radius: 4px; background: #0009; overflow: hidden; } #xp i { display: block; height: 100%; background: #b78bff; transform-origin: 0 50%; }
-#party { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 92px; display: grid; gap: 5px; pointer-events: none; }
+#goal { font-size: 13px; font-weight: 700; color: #ffe08a; margin-top: 5px; text-shadow: 0 1px 3px #000; }
+#build { position: fixed; left: max(10px, env(safe-area-inset-left)); bottom: max(26px, env(safe-area-inset-bottom)); width: min(38vw, 330px); font-size: 14px; line-height: 1.35; pointer-events: none; opacity: .85; text-shadow: 0 1px 3px #000; }
+#party { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 114px; display: grid; gap: 5px; pointer-events: none; }
 .mate { font-size: 12px; width: 104px; } .mate div { height: 8px; border-radius: 4px; background: #0009; overflow: hidden; } .mate i { display: block; height: 100%; transform-origin: 0 50%; } .mate.down { color: #ff8080; }
 #map { position: fixed; right: max(14px, env(safe-area-inset-right)); top: 62px; width: 118px; pointer-events: none; }
 #controls { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 12px; }
@@ -29,6 +31,11 @@ h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #offer p { font-size: 14px; font-weight: 700; margin-bottom: 6px; text-shadow: 0 1px 4px #000; }
 #offerCards { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 7px; }
 #offerCards button { pointer-events: auto; border-radius: 16px; background: #f3e9ff; color: #24143f; padding: 8px 5px; min-height: 104px; font-size: 14px; font-weight: 700; line-height: 1.15; }
+#offerCards button.rare { background: #cfe4ff; box-shadow: 0 0 0 3px #4a9aff, 0 0 22px #4a9aff88; }
+#offerCards button.epic { background: #ffe9b0; box-shadow: 0 0 0 3px #ffb020, 0 0 30px #ffb020cc; }
+#offerCards button:disabled { opacity: .55; }
+#offerCards em { display: block; font-style: normal; font-size: 12px; margin-top: 4px; color: #5a3aa8; } #offerCards .rare em { color: #1a5ac0; } #offerCards .epic em { color: #9a5a00; }
+#reroll { pointer-events: auto; margin-top: 8px; padding: 9px 16px; border-radius: 14px; background: #35265f; font-size: 14px; font-weight: 700; }
 #offerCards b { display: block; font-size: 27px; } #offerCards small { display: block; font-weight: 400; font-size: 12px; margin-top: 3px; }
 #camp { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); top: 64px; bottom: 8px; width: min(640px, calc(100vw - 16px)); background: #1a1330f7; border-radius: 24px; padding: 14px; overflow: auto; touch-action: pan-y; }
 #camp h2 { font-size: 21px; } #camp h3 { font-size: 15px; margin: 13px 0 7px; } #camp p { font-size: 14px; line-height: 1.4; margin-top: 4px; }
@@ -38,12 +45,13 @@ h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #camp button strong { font-size: 16px; display: block; } #camp button.mine { box-shadow: inset 0 0 0 3px #b78bff; }
 #shop button { width: 100%; display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; min-height: 54px; margin-bottom: 6px; } #shop span { font-size: 23px; } #shop b { font-size: 16px; } #shop button:disabled { opacity: .5; cursor: default; }
 #camp #ready { position: sticky; bottom: 0; width: 100%; text-align: center; background: #b78bff; color: #170a33; font-size: 18px; font-weight: 800; box-shadow: 0 0 0 8px #1a1330; } #camp #ready.mine { background: #5ae0b0; }
-@media (max-height: 560px) { #offer { bottom: 10px; width: 52vw; } #offerCards button { min-height: 84px; } #party { top: 88px; } #camp { top: 56px; } }`,
+@media (max-height: 560px) { #offer { bottom: 10px; width: 52vw; } #offerCards button { min-height: 84px; } #party { top: 108px; } #build { bottom: 22px; width: 24vw; } #camp { top: 56px; } }`,
   extra: `<div id="game" hidden>
-  <div id="purse"><div id="floor" class="big"></div><div id="gold"></div><div id="level"></div><div id="xp"><i></i></div></div>
+  <div id="purse"><div id="floor" class="big"></div><div id="gold"></div><div id="level"></div><div id="goal"></div><div id="xp"><i></i></div></div>
   <div id="party"></div><canvas id="map"></canvas>
   <div id="controls"><button id="dash" class="pad"><b>💨</b>Rolle<i></i></button><button id="skill" class="pad"><b></b><span></span><i></i></button></div>
-  <div id="offer" hidden><p></p><div id="offerCards"></div></div>
+  <div id="offer" hidden><p id="offerTitle"></p><div id="offerCards"></div><button id="reroll" hidden></button></div>
+  <div id="build"></div>
   <div id="camp" hidden></div>
 </div>`,
 });

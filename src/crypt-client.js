@@ -6,29 +6,27 @@
  * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
- * @param {{CLASSES: any, CARDS: any, FOREVER: any, QUIRKS: any}} rules - Texts and prices shared with the server.
+ * @param {{CLASSES: any, CARDS: any, FOREVER: any, QUIRKS: any, DEALS: any}} rules - Texts and prices shared with the server.
+ * @param {() => any} createCryptArt - Drawing functions for rooms and figures.
  */
-export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, CARDS, FOREVER, QUIRKS }) {
+export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
-  /* name, floor, floor shade, wall top, wall front, light, clutter */
-  const THEMES = [
-    ['Omas Keller', '#5b4a42', '#524239', '#2e2430', '#7a5a4a', '#ffcf8a', '🥫🧦📦'],
-    ['Kanalisation', '#3f5a52', '#38524a', '#1b2b2e', '#4c7a6c', '#a8ffd8', '🐟🧻🦴'],
-    ['Pilzhöhle', '#54406b', '#4b3860', '#23183a', '#8a5aa8', '#ffb0f0', '🍄🌱🪨'],
-    ['Alte Gruft', '#4a4f66', '#42475c', '#1f2233', '#6d7596', '#b8d0ff', '💀🕯️🦴'],
-    ['Höllenküche', '#663a33', '#5a322c', '#2b1213', '#a8482f', '#ffa05a', '🌶️🍳🔥'],
-  ];
-  const MONSTERS = {
-    ratte: ['#a08a8f', 13], schleim: ['#6fe06a', 18], mini: ['#a8f08a', 11], skelett: ['#f0ead8', 15], geist: ['#cfe4ff', 16], pilz: ['#ff6a5a', 16],
-    ruestung: ['#8f9ab8', 21], koenig: ['#8a6f78', 32], glibber: ['#45d68a', 38], graf: ['#e6d8f2', 28],
+  const art = createCryptArt();
+  const { MONSTERS } = art;
+  const BOSSES = { koenig: 'Der Rattenkönig', glibber: 'Onkel Glibber', pilzmutter: 'Mutter Morchel', graf: 'Graf Zahnweh', kuechenchef: 'Chefkoch Brutzel' };
+  const GOALS = {
+    guard: ['Wächter besiegen', 'Der Wächter hat den Schlüssel zur Falltür'],
+    keys: ['Schlüssel', 'Drei leuchtende Gegner tragen die Schlüssel'],
+    nests: ['Nester zerstören', 'Drei Nester halten die Falltür zu'],
+    boss: ['Boss besiegen', 'Am Ende wartet der Boss'],
   };
-  const BOSSES = { koenig: 'Der Rattenkönig', glibber: 'Onkel Glibber', graf: 'Graf Zahnweh' };
+  const PLACES = { chest: '🎁', well: '⛲', shop: '🦝', altar: '🗿', bell: '🔔', gem: '💎', heart: '❤️' };
 
   let map = null;
   let floor = 0;
-  let me = { cards: {}, forever: {}, offer: null, gold: 0, speed: 215, range: 200, picks: 0 };
+  let me = { cards: {}, forever: {}, offer: null, gold: 0, speed: 215, range: 200, picks: 0, dice: 0, panel: null };
   let shake = 0;
   let bannerTimer = 0;
   const camera = { x: 0, y: 0 };
@@ -39,6 +37,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
   const zones = [];
   const slashes = [];
   const bolts = [];
+  const stains = [];
   const flashes = new Map();
   const input = { x: 0, y: 0 };
 
@@ -103,15 +102,18 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(() => kit.banner('', ''), time);
   }
-  const theme = () => THEMES[Math.floor((Math.max(1, floor) - 1) / 3) % THEMES.length];
+  const theme = () => art.THEMES[map?.biome ?? 0];
 
   function applyMap(message) {
     if (message.map) {
       ({ map, floor } = message);
       map.quirk = message.quirk;
-      tiles = null;
+      prepared = null;
       shots.clear();
+      seenAt.clear();
+      monsterHits.clear();
       zones.length = 0;
+      stains.length = 0;
       own.stop();
     }
   }
@@ -144,6 +146,10 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
   function handleEvent([type, a, b, c, d, e, f, g]) {
     const now = performance.now() / 1000;
     if (type === 'shot') {
+      const shooter = net.snaps.at(-1)?.p?.find((p) => Math.hypot(p[1] - b, p[2] - c) < 60);
+      if (shooter && f !== 'foe' && f !== 'nut') {
+        lastSwing.set(shooter[0], now);
+      }
       shots.set(a, { x: b, y: c, vx: d, vy: e, kind: f, until: now + g, from: now });
       if (near(b, c) && f !== 'foe') {
         kit.play(f === 'magier' ? 'fire' : 'arrow');
@@ -156,6 +162,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       }
     } else if (type === 'slash') {
       slashes.push({ id: a, angle: b, range: c, age: 0 });
+      lastSwing.set(a, now);
       kit.play('slash');
     } else if (type === 'hit') {
       if (numbers.length < 40 && near(a, b)) {
@@ -166,6 +173,14 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       }
     } else if (type === 'kill') {
       burst(b, c, MONSTERS[d][0], BOSSES[d] ? 60 : 12, BOSSES[d] ? 420 : 210);
+      if (d !== 'kiste' && d !== 'fass') {
+        stains.push({ x: b, y: c + 8, color: MONSTERS[d][0], blobs: Array.from({ length: 5 }, () => [(Math.random() - 0.5) * 44, (Math.random() - 0.5) * 26, 4 + Math.random() * 12]) });
+        if (stains.length > 60) {
+          stains.shift();
+        }
+      } else {
+        kit.play('dash');
+      }
       if (BOSSES[d]) {
         shake = 16;
         kit.play('boom');
@@ -175,7 +190,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       burst(a, b, '#ffb35a', 10, 230);
       kit.play('boom');
     } else if (type === 'zone') {
-      zones.push({ x: a, y: b, r: c, time: d, age: 0 });
+      zones.push({ x: a, y: b, r: c, time: d, friendly: Boolean(e), age: 0 });
     } else if (type === 'ouch') {
       flashes.set(a, now);
       if (a === kit.myId) {
@@ -201,27 +216,55 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       kit.play('win');
       kit.feed(`Stufe ${a}!`);
     } else if (type === 'loot') {
-      kit.play(b === 'chest' ? 'win' : 'heal');
-      burst(c, d, b === 'chest' ? '#ffd84a' : '#ff6f8f', 26, 260);
+      kit.play(b === 'chest' || b === 'gem' ? 'win' : b === 'bell' ? 'boss' : 'heal');
+      burst(c, d, b === 'chest' ? '#ffd84a' : b === 'gem' ? '#8ad8ff' : '#ff6f8f', 26, 260);
       if (b !== 'heart') {
-        kit.feed(b === 'chest' ? `${nameOf(a)} öffnet eine Truhe: 1 Karte für alle` : `${nameOf(a)} findet den Brunnen: Heilung für alle`);
+        kit.feed(`${nameOf(a)} ${{ chest: 'öffnet eine Truhe: 1 Karte für alle', gem: 'nimmt den Kristall: seltene Karte für alle', bell: 'läutet die Glocke', well: 'findet den Brunnen: Heilung für alle' }[b]}`);
       }
     } else if (type === 'boss') {
       announce(BOSSES[a], 'Bewacht die Treppe');
       kit.play('boss');
+    } else if (type === 'goal') {
+      if (b > 0) {
+        kit.feed(a === 'keys' ? `Schlüssel gefunden, noch ${b}` : `Nest zerstört, noch ${b}`);
+        kit.play('win');
+      }
+    } else if (type === 'cure') {
+      rings.push({ x: a, y: b, r: 240, color: '#8aff6a', age: 0 });
+      kit.play('heal');
+    } else if (type === 'pop') {
+      kit.play('frost');
+      if (a === kit.myId) {
+        kit.feed('Dein Luftpolster hat den Treffer geschluckt');
+      }
+    } else if (type === 'plate') {
+      burst(a, b, '#8affc0', 14, 160);
+      kit.play('item');
+    } else if (type === 'solved') {
+      rings.push({ x: a, y: b, r: 200, color: '#8ad8ff', age: 0 });
+      announce('Geschafft!', 'Holt euch den Kristall: seltene Karte für alle');
+      kit.play('win');
+    } else if (type === 'wave') {
+      announce(`Welle ${a} von ${b}`, 'Zusammenbleiben!', 1500);
+      kit.play('boss');
+    } else if (type === 'deal') {
+      kit.play(b === 'gier' ? 'boss' : 'item');
+      if (a !== kit.myId && (b === 'gier' || b === 'fluch')) {
+        kit.feed(`${nameOf(a)}: ${DEALS[b][1]} am Altar`);
+      }
     } else if (type === 'open') {
       announce('Treppe frei!', 'Alle zur Falltür', 3000);
       kit.play('go');
     } else if (type === 'floor') {
       const [name, sub] = QUIRKS[b] ?? ['', ''];
-      announce(`Ebene ${a}`, name ? `${theme()[0]}. ${name}: ${sub}` : theme()[0], 3000);
+      announce(`Ebene ${a}: ${theme().name}`, `${GOALS[c][1]}.${name ? ` ${name}: ${sub}.` : ''}`, 4200);
       kit.play('go');
     } else if (type === 'lost') {
       kit.play('down');
     }
   }
 
-  const shotColor = (kind) => ({ foe: '#ff5a6a', jaeger: '#ffe9b0', magier: '#ff9a4a', heiler: '#7dffb0' }[kind]);
+  const shotColor = (kind) => ({ wave: '#fff3c8', nut: '#c98652', foe: '#ff5a6a', jaeger: '#ffe9b0', magier: '#ff9a4a', heiler: '#7dffb0' }[kind]);
 
   /* ---------- Controls ---------- */
 
@@ -317,6 +360,8 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       if (!event.repeat) {
         act('dash');
       }
+    } else if (event.code === 'KeyR' && !event.repeat) {
+      kit.send({ t: 'reroll' });
     } else if (event.code === 'KeyE' && !event.repeat) {
       act('skill');
     } else if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
@@ -331,30 +376,66 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
 
   /* ---------- Menus ---------- */
 
+  const RARITY = ['', 'rare', 'epic'];
   let offerKey = '';
+
+  function bigButton(icon, name, sub, price, onClick) {
+    const button = kit.element('button', '');
+    button.append(kit.element('b', icon), name, kit.element('small', sub));
+    if (price) {
+      button.append(kit.element('em', price));
+    }
+    button.addEventListener('click', () => {
+      onClick();
+      kit.play('item');
+      kit.vibrate(20);
+    });
+    return button;
+  }
+
+  /** Cards to choose from; without any, the wares of the trader or the wishes of the altar. */
   function renderOffer() {
-    const show = Boolean(me.offer) && kit.info.phase === 'run';
-    $('offer').hidden = !show;
-    const key = show ? `${me.offer.join()} ${me.picks} ${JSON.stringify(me.cards)}` : '';
-    if (!show || key === offerKey) {
-      offerKey = key;
+    const running = kit.info.phase === 'run';
+    const { offer, panel } = me;
+    const show = running && Boolean(offer || panel);
+    const key = show ? JSON.stringify([offer, panel, me.picks, me.dice, me.cards, offer ? 0 : Math.floor(me.gold)]) : JSON.stringify([running, me.cards]);
+    if (key === offerKey) {
       return;
     }
     offerKey = key;
-    text($('offer').firstElementChild, me.picks > 1 ? `Such dir eine Karte aus (${me.picks} übrig)` : 'Such dir eine Karte aus');
-    $('offerCards').replaceChildren(...me.offer.map((id, n) => {
-      const [icon, name, sub] = CARDS[id];
-      const button = kit.element('button', '');
-      const have = me.cards[id] ?? 0;
-      button.append(kit.element('b', icon), name + (have ? ` ${have + 1}` : ''), kit.element('small', sub));
-      button.addEventListener('click', () => {
-        kit.send({ t: 'card', n });
-        kit.play('item');
-        kit.vibrate(20);
-        $('offer').hidden = true;
-      });
-      return button;
-    }));
+    $('offer').hidden = !show;
+    renderBuild();
+    if (!show) {
+      return;
+    }
+    if (offer) {
+      text($('offerTitle'), me.picks > 1 ? `Such dir eine Karte aus (${me.picks} übrig)` : 'Such dir eine Karte aus');
+      $('offerCards').replaceChildren(...offer.map((id, n) => {
+        const [icon, name, sub, , rarity] = CARDS[id];
+        const have = me.cards[id] ?? 0;
+        const button = bigButton(icon, name + (have ? ` ${have + 1}` : ''), sub, rarity ? ['', 'selten', 'legendär'][rarity] : '', () => {
+          kit.send({ t: 'card', n });
+          $('offer').hidden = true;
+        });
+        button.className = RARITY[rarity];
+        return button;
+      }));
+    } else {
+      text($('offerTitle'), panel.kind === 'shop' ? `Waschbär Willi verkauft, du hast ${Math.floor(me.gold)} Gold` : 'Der Altar erfüllt dir genau einen Wunsch');
+      $('offerCards').replaceChildren(...panel.deals.map(([id, price, used]) => {
+        const [icon, name, sub] = DEALS[id];
+        const button = bigButton(icon, name, sub, used ? 'weg' : price ? `🪙 ${price}` : '', () => kit.send({ t: 'deal', id }));
+        button.disabled = Boolean(used) || price > me.gold;
+        return button;
+      }));
+    }
+    $('reroll').hidden = !offer || me.dice < 1;
+    text($('reroll'), `🎲 Andere Karten (${me.dice})`);
+  }
+
+  /** Small list of all cards collected in this run. */
+  function renderBuild() {
+    text($('build'), kit.info.phase === 'run' ? Object.entries(me.cards).map(([id, n]) => CARDS[id][0] + (n > 1 ? n : '')).join(' ') : '');
   }
 
   function renderCamp() {
@@ -363,10 +444,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     const camp = $('camp');
     camp.hidden = phase !== 'camp' || !mine;
     $('controls').hidden = phase !== 'run';
-    if (phase !== 'run') {
-      $('offer').hidden = true;
-      offerKey = '';
-    }
+    renderOffer();
     if (mine) {
       text($('skill').children[0], CLASSES[mine.kind].icon);
       text($('skill').children[1], CLASSES[mine.kind].skillName);
@@ -443,11 +521,14 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     if (snap.ph !== 'run') {
       text($('floor'), 'KELLERTÜR');
       text($('level'), '');
+      text($('goal'), '');
       $('party').replaceChildren();
       return;
     }
     text($('floor'), `Ebene ${snap.f}`);
     text($('level'), `Stufe ${snap.l}`);
+    const [kind, left, total] = snap.g;
+    text($('goal'), left <= 0 ? '✅ Zur Falltür!' : `🎯 ${GOALS[kind][0]}${total > 1 ? ` ${total - left}/${total}` : ''}`);
     $('xp').firstElementChild.style.transform = `scaleX(${snap.xp})`;
     const party = $('party');
     while (party.children.length < snap.p.length) {
@@ -509,6 +590,15 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
         g.fillRect(room.x * s, room.y * s, room.w * s, room.h * s);
       }
     });
+    g.font = '15px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (const [, kind, x, y] of snap.o) {
+      const room = map.rooms.findIndex((o) => x > o.x * 48 && x < (o.x + o.w) * 48 && y > o.y * 48 && y < (o.y + o.h) * 48);
+      if (kind !== 'heart' && snap.seen.includes(room)) {
+        g.fillText(PLACES[kind], (x / 48) * s, (y / 48) * s);
+      }
+    }
     for (const p of snap.p) {
       g.fillStyle = colorOf(p[0]);
       g.beginPath();
@@ -521,398 +611,17 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
 
   let ratio = 1;
   let zoom = 1;
-  let tiles = null;
+  let prepared = null;
   function resize() {
     ratio = Math.min(devicePixelRatio || 1, net.maxRatio);
     canvas.width = innerWidth * ratio;
     canvas.height = innerHeight * ratio;
-    zoom = Math.max(0.62, Math.min(1.7, Math.sqrt(innerWidth * innerHeight) / 690));
+    zoom = Math.max(0.66, Math.min(1.75, Math.sqrt(innerWidth * innerHeight) / 660));
     dark.width = Math.ceil(innerWidth / 4);
     dark.height = Math.ceil(innerHeight / 4);
-    tiles = null;
+    prepared = null;
   }
   addEventListener('resize', resize);
-
-  /** Draws every kind of tile once; the map is then put together from these pictures. */
-  function paintTiles() {
-    const [, ground, shade, top, front, , clutter] = theme();
-    const size = Math.ceil(map.tile * zoom * ratio) + 1;
-    const make = (paint) => {
-      const image = document.createElement('canvas');
-      image.width = image.height = size;
-      const g = image.getContext('2d');
-      g.scale(size / 48, size / 48);
-      paint(g);
-      return image;
-    };
-    const icons = [...new Intl.Segmenter().segment(clutter)].map((part) => part.segment);
-    tiles = {
-      floor: Array.from({ length: 6 }, (_, i) => make((g) => {
-        g.fillStyle = i % 2 ? ground : shade;
-        g.fillRect(0, 0, 48, 48);
-        g.strokeStyle = '#0000001f';
-        g.lineWidth = 2;
-        g.strokeRect(1, 1, i > 3 ? 23 : 46, 46);
-        g.fillStyle = '#ffffff0a';
-        g.fillRect(4, 4, 17 + i * 4, 3);
-        g.fillStyle = '#0000001c';
-        g.fillRect(9 + i * 5, 30 - i * 3, 5, 4);
-      })),
-      clutter: icons.map((icon) => make((g) => {
-        g.font = `21px ${EMOJI}`;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.globalAlpha = 0.75;
-        g.fillText(icon, 24, 26);
-      })),
-      top: make((g) => {
-        g.fillStyle = top;
-        g.fillRect(0, 0, 48, 48);
-        g.fillStyle = '#ffffff08';
-        g.fillRect(5, 7, 17, 10);
-        g.fillRect(27, 26, 15, 11);
-      }),
-      front: make((g) => {
-        g.fillStyle = front;
-        g.fillRect(0, 0, 48, 48);
-        g.fillStyle = '#0000002e';
-        for (const [x, y, w] of [[0, 11, 48], [0, 26, 48], [0, 41, 48], [15, 0, 2], [36, 13, 2], [10, 28, 2], [30, 28, 2]]) {
-          g.fillRect(x, y, w, w === 48 ? 2 : 13);
-        }
-        g.fillStyle = '#ffffff24';
-        g.fillRect(0, 0, 48, 4);
-        const fade = g.createLinearGradient(0, 24, 0, 48);
-        fade.addColorStop(0, '#0000');
-        fade.addColorStop(1, '#0006');
-        g.fillStyle = fade;
-        g.fillRect(0, 24, 48, 24);
-      }),
-    };
-  }
-
-  function drawFloor() {
-    if (!tiles) {
-      paintTiles();
-    }
-    const { w, h, tile, cells } = map;
-    const reachX = innerWidth / 2 / zoom;
-    const reachY = innerHeight / 2 / zoom;
-    const x1 = Math.min(w - 1, Math.floor((camera.x + reachX) / tile));
-    const y1 = Math.min(h - 1, Math.floor((camera.y + reachY) / tile));
-    for (let y = Math.max(0, Math.floor((camera.y - reachY) / tile)); y <= y1; y++) {
-      for (let x = Math.max(0, Math.floor((camera.x - reachX) / tile)); x <= x1; x++) {
-        const hash = ((x * 7919) ^ (y * 104729)) >>> 0;
-        const open = cells[y * w + x] === '.';
-        const image = open ? tiles.floor[hash % 6] : cells[(y + 1) * w + x] === '.' ? tiles.front : tiles.top;
-        ctx.drawImage(image, x * tile, y * tile, tile + 0.6, tile + 0.6);
-        if (open && hash % 23 === 0) {
-          ctx.drawImage(tiles.clutter[hash % tiles.clutter.length], x * tile, y * tile, tile, tile);
-        }
-      }
-    }
-  }
-
-  function shadow(x, y, r) {
-    ctx.fillStyle = '#0000004d';
-    ctx.beginPath();
-    ctx.ellipse(x, y + r * 0.85, r * 1.05, r * 0.42, 0, 0, TAU);
-    ctx.fill();
-  }
-
-  function eyes(x, y, gap, size, angle, pupil = '#1a1020') {
-    for (const side of [-1, 1]) {
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(x + side * gap, y, size, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = pupil;
-      ctx.beginPath();
-      ctx.arc(x + side * gap + Math.cos(angle) * size * 0.4, y + Math.sin(angle) * size * 0.4, size * 0.55, 0, TAU);
-      ctx.fill();
-    }
-  }
-
-  function drawHero(p, now) {
-    const { id, x, y, hp, max, flags, face, revive, orbs, moving } = p;
-    const kind = kit.roster.get(id)?.kind ?? 'ritter';
-    const color = colorOf(id);
-    const bob = moving ? Math.abs(Math.sin(now * 11)) * 4 : Math.sin(now * 3) * 1;
-    if (hp <= 0) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.strokeStyle = '#ffffff40';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 30, 0, TAU);
-      ctx.stroke();
-      ctx.strokeStyle = '#7dffb0';
-      ctx.beginPath();
-      ctx.arc(0, 0, 30, -Math.PI / 2, -Math.PI / 2 + TAU * revive);
-      ctx.stroke();
-      ctx.rotate(Math.PI / 2);
-      ctx.globalAlpha = 0.7;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(-13, -16, 26, 34, 12);
-      ctx.fill();
-      ctx.restore();
-      label('HILFE!', x, y - 42, 13, '#ff8f8f');
-      return;
-    }
-    shadow(x, y + 6, 15);
-    ctx.save();
-    ctx.translate(x, y - bob);
-    if (flags & 2) {
-      ctx.rotate(now * 28);
-    }
-    if (flags & 4 && Math.floor(now * 14) % 2) {
-      ctx.globalAlpha = 0.55;
-    }
-    // Cape, body and the hat that shows the class
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(-14, -18, 28, 36, 13);
-    ctx.fill();
-    ctx.fillStyle = '#0003';
-    ctx.beginPath();
-    ctx.roundRect(-14, 5, 28, 13, [0, 0, 13, 13]);
-    ctx.fill();
-    ctx.fillStyle = '#ffe0c2';
-    ctx.beginPath();
-    ctx.ellipse(0, -7, 11, 9, 0, 0, TAU);
-    ctx.fill();
-    eyes(0, -8, 4.5, 3.4, face);
-    if (kind === 'ritter') {
-      ctx.fillStyle = '#c8d0e0';
-      ctx.beginPath();
-      ctx.arc(0, -13, 14, Math.PI, TAU);
-      ctx.fill();
-      ctx.fillRect(-14, -14, 28, 4);
-      ctx.fillStyle = '#ff5a6a';
-      ctx.fillRect(-2, -34, 4, 9);
-    } else if (kind === 'magier') {
-      ctx.fillStyle = '#5a3ad0';
-      ctx.beginPath();
-      ctx.moveTo(-17, -13);
-      ctx.lineTo(17, -13);
-      ctx.lineTo(5, -41);
-      ctx.fill();
-      ctx.fillStyle = '#ffd84a';
-      ctx.fillRect(-11, -17, 22, 4);
-    } else if (kind === 'jaeger') {
-      ctx.fillStyle = '#3f8a4a';
-      ctx.beginPath();
-      ctx.moveTo(-17, -13);
-      ctx.quadraticCurveTo(0, -36, 19, -13);
-      ctx.fill();
-      ctx.fillStyle = '#ff6a5a';
-      ctx.fillRect(7, -31, 3, 13);
-    } else {
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.roundRect(-12, -27, 24, 13, 4);
-      ctx.fill();
-      ctx.fillStyle = '#ff4a5a';
-      ctx.fillRect(-2, -26, 4, 10);
-      ctx.fillRect(-5, -23, 10, 4);
-    }
-    ctx.restore();
-    ctx.save();
-    ctx.translate(x + Math.cos(face) * 17, y - bob + Math.sin(face) * 15);
-    ctx.rotate(face);
-    ctx.lineCap = 'round';
-    if (kind === 'ritter') {
-      ctx.fillStyle = '#e9eef8';
-      ctx.fillRect(0, -3, 25, 6);
-      ctx.fillStyle = '#c98652';
-      ctx.fillRect(-3, -7, 5, 14);
-    } else if (kind === 'jaeger') {
-      ctx.strokeStyle = '#c98652';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(-6, 0, 15, -1.1, 1.1);
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = '#c98652';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(-8, 0);
-      ctx.lineTo(15, 0);
-      ctx.stroke();
-      ctx.fillStyle = kind === 'magier' ? '#ff9a4a' : '#7dffb0';
-      ctx.beginPath();
-      ctx.arc(18, 0, 6, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-    if (flags & 1) {
-      ctx.strokeStyle = '#ffe9b0';
-      ctx.lineWidth = 9;
-      ctx.globalAlpha = 0.75;
-      for (const turn of [0, Math.PI]) {
-        ctx.beginPath();
-        ctx.arc(x, y, 92, now * 17 + turn, now * 17 + turn + 1.9);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
-    for (let i = 0; i < orbs; i++) {
-      const angle = now * 3.2 + (i * TAU) / orbs;
-      ctx.fillStyle = '#c79bff';
-      ctx.beginPath();
-      ctx.arc(x + Math.cos(angle) * 74, y + Math.sin(angle) * 74, 10, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(x + Math.cos(angle) * 74 - 3, y + Math.sin(angle) * 74 - 3, 3, 0, TAU);
-      ctx.fill();
-    }
-    label(nameOf(id), x, y - 50, 12, color);
-    ctx.fillStyle = '#000a';
-    ctx.fillRect(x - 21, y - 43, 42, 6);
-    ctx.fillStyle = hp / max < 0.35 ? '#ff5454' : '#5ae08a';
-    ctx.fillRect(x - 20, y - 42, 40 * (hp / max), 4);
-  }
-
-  function drawMonster(m, now, heroes) {
-    const { id, type, x, y, hp, flags } = m;
-    const [color, base] = MONSTERS[type];
-    const r = base * (flags & 16 ? 1.5 : 1);
-    const target = heroes.reduce((best, p) => (Math.hypot(p.x - x, p.y - y) < Math.hypot(best.x - x, best.y - y) ? p : best), heroes[0]);
-    const angle = target ? Math.atan2(target.y - y, target.x - x) : 0;
-    const awake = flags & 1;
-    const wobble = awake ? Math.sin(now * 9 + id) : 0;
-    shadow(x, y, r);
-    ctx.save();
-    ctx.translate(x, y);
-    if (flags & 2) {
-      ctx.scale(1.16, 0.88);
-    }
-    ctx.fillStyle = flags & 4 ? '#a8ecff' : flags & 2 ? '#ffffff' : color;
-    if (type === 'schleim' || type === 'mini' || type === 'glibber') {
-      const tall = 1 + wobble * 0.09;
-      ctx.beginPath();
-      ctx.ellipse(0, r * 0.1, r * (2 - tall) * 1.05, r * tall * 0.95, 0, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff5';
-      ctx.beginPath();
-      ctx.ellipse(-r * 0.4, -r * 0.45, r * 0.24, r * 0.13, -0.5, 0, TAU);
-      ctx.fill();
-      eyes(0, -r * 0.1, r * 0.36, r * 0.24, angle);
-    } else if (type === 'ratte' || type === 'koenig') {
-      ctx.save();
-      ctx.rotate(angle);
-      ctx.strokeStyle = '#e8a0a8';
-      ctx.lineWidth = r * 0.18;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-r, 0);
-      ctx.quadraticCurveTo(-r * 1.6, wobble * r * 0.7, -r * 2.1, wobble * r * 0.3);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(0, 0, r * 1.2, r * 0.8, 0, 0, TAU);
-      ctx.arc(r * 0.45, -r * 0.7, r * 0.35, 0, TAU);
-      ctx.arc(r * 0.45, r * 0.7, r * 0.35, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#ff9db5';
-      ctx.beginPath();
-      ctx.arc(r * 1.2, 0, r * 0.18, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#ff3a4a';
-      ctx.beginPath();
-      ctx.arc(r * 0.75, -r * 0.3, r * 0.14, 0, TAU);
-      ctx.arc(r * 0.75, r * 0.3, r * 0.14, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-      if (type === 'koenig') {
-        ctx.fillStyle = '#ffd84a';
-        ctx.beginPath();
-        ctx.moveTo(-18, -20);
-        for (const [px, py] of [[-22, -46], [-9, -32], [0, -50], [9, -32], [22, -46], [18, -20]]) {
-          ctx.lineTo(px, py);
-        }
-        ctx.fill();
-      }
-    } else if (type === 'geist') {
-      ctx.globalAlpha = 0.72;
-      const lift = Math.sin(now * 4 + id) * 4;
-      ctx.beginPath();
-      ctx.arc(0, -5 + lift, r, Math.PI, TAU);
-      for (let i = 0; i <= 4; i++) {
-        ctx.lineTo(r - (i * r) / 2, r * (i % 2 ? 0.55 : 1) + lift);
-      }
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      eyes(0, -5 + lift, r * 0.38, r * 0.25, angle);
-    } else if (type === 'pilz') {
-      ctx.fillStyle = '#f5e6d0';
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.5, -r * 0.3, r, r * 1.2, r * 0.4);
-      ctx.fill();
-      ctx.fillStyle = flags & 2 ? '#fff' : color;
-      ctx.beginPath();
-      ctx.arc(0, -r * 0.2, r * 1.1, Math.PI, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      for (const [px, py] of [[-0.5, -0.6], [0.1, -0.95], [0.6, -0.5]]) {
-        ctx.beginPath();
-        ctx.arc(px * r, py * r, r * 0.17, 0, TAU);
-        ctx.fill();
-      }
-      eyes(0, r * 0.15, r * 0.25, r * 0.17, angle);
-    } else if (type === 'ruestung') {
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.9, -r * 0.9, r * 1.8, r * 1.9, r * 0.4);
-      ctx.fill();
-      ctx.fillStyle = '#1a1020';
-      ctx.fillRect(-r * 0.6, -r * 0.45, r * 1.2, r * 0.35);
-      ctx.fillStyle = '#ff5a4a';
-      ctx.fillRect(-r * 0.35 + Math.cos(angle) * 4, -r * 0.4, r * 0.2, r * 0.22);
-      ctx.fillRect(r * 0.15 + Math.cos(angle) * 4, -r * 0.4, r * 0.2, r * 0.22);
-    } else {
-      // Skeleton and count
-      if (type === 'graf') {
-        ctx.fillStyle = '#7a1230';
-        ctx.beginPath();
-        ctx.moveTo(-r * 0.6, -r * 0.5);
-        ctx.lineTo(-r * 1.5, -r * 0.9 + wobble * 4);
-        ctx.lineTo(-r * 1.1, r * 1.1);
-        ctx.lineTo(r * 1.1, r * 1.1);
-        ctx.lineTo(r * 1.5, -r * 0.9 - wobble * 4);
-        ctx.lineTo(r * 0.6, -r * 0.5);
-        ctx.fill();
-      }
-      ctx.fillStyle = flags & 4 ? '#a8ecff' : flags & 2 ? '#fff' : color;
-      ctx.beginPath();
-      ctx.arc(0, -r * 0.4, r * 0.8, 0, TAU);
-      ctx.roundRect(-r * 0.45, r * 0.1, r * 0.9, r * 0.8, 4);
-      ctx.fill();
-      ctx.fillStyle = type === 'graf' ? '#d01030' : '#1a1020';
-      ctx.beginPath();
-      ctx.arc(-r * 0.3, -r * 0.45, r * 0.2, 0, TAU);
-      ctx.arc(r * 0.3, -r * 0.45, r * 0.2, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      if (type === 'graf') {
-        ctx.fillRect(-r * 0.24, -r * 0.08, r * 0.12, r * 0.25);
-        ctx.fillRect(r * 0.12, -r * 0.08, r * 0.12, r * 0.25);
-      }
-    }
-    ctx.restore();
-    if (flags & 8) {
-      ctx.fillStyle = '#7dff5a';
-      ctx.beginPath();
-      ctx.arc(x + Math.sin(now * 5 + id) * r * 0.6, y - r - ((now * 30 + id * 7) % 16), 4, 0, TAU);
-      ctx.fill();
-    }
-    if (hp < 1 || BOSSES[type]) {
-      const w = BOSSES[type] ? 110 : r * 2.2;
-      ctx.fillStyle = '#000b';
-      ctx.fillRect(x - w / 2 - 1, y - r * 1.75 - 1, w + 2, BOSSES[type] ? 10 : 6);
-      ctx.fillStyle = flags & 16 || BOSSES[type] ? '#ffb02e' : '#ff5a6a';
-      ctx.fillRect(x - w / 2, y - r * 1.75, w * Math.max(0, hp), BOSSES[type] ? 8 : 4);
-    }
-  }
 
   function label(value, x, y, size, color) {
     ctx.font = `700 ${size}px ${FONT}`;
@@ -926,68 +635,324 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     ctx.fillText(value, x, y);
   }
 
+  const lastSwing = new Map();
+
+  function drawHero(p, now) {
+    const { id, x, y, hp, max, flags, orbs, revive } = p;
+    const color = colorOf(id);
+    if (hp <= 0) {
+      ctx.save();
+      ctx.translate(x, y);
+      for (const [stroke, turn] of [['#ffffff40', 1], ['#7dffb0', revive]]) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, -Math.PI / 2, -Math.PI / 2 + TAU * turn);
+        ctx.stroke();
+      }
+      ctx.font = `32px ${EMOJI}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('👻', 0, Math.sin(now * 3) * 4);
+      ctx.restore();
+      label(`${nameOf(id)}: HILFE!`, x, y - 46, 13, '#ff8f8f');
+      return;
+    }
+    if (flags & 32) {
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(art.glow('#ffb35a'), x - 46, y - 46, 92, 92);
+      ctx.globalAlpha = 1;
+    }
+    p.hurt = Math.max(0, 1 - (now - (flashes.get(id) ?? -9)) * 5);
+    p.swing = Math.max(0, 1 - (now - (lastSwing.get(id) ?? -9)) * 6);
+    art.drawHero(ctx, p, kit.roster.get(id)?.kind ?? 'ritter', color, now);
+    if (flags & 8) {
+      ctx.strokeStyle = '#bff0ff';
+      ctx.fillStyle = '#8ae4ff26';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, y - 6, 31 + Math.sin(now * 4) * 1.5, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (flags & 1) {
+      ctx.lineCap = 'round';
+      for (const [width, alpha] of [[17, 0.25], [7, 0.9]]) {
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = '#fff0c0';
+        ctx.lineWidth = width;
+        for (const turn of [0, TAU / 3, (TAU * 2) / 3]) {
+          ctx.beginPath();
+          ctx.arc(x, y, 88, now * 17 + turn, now * 17 + turn + 1.3);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+    for (let i = 0; i < orbs; i++) {
+      const angle = now * 3.2 + (i * TAU) / orbs;
+      const ox = x + Math.cos(angle) * 74;
+      const oy = y + Math.sin(angle) * 74;
+      ctx.drawImage(art.glow('#c79bff'), ox - 24, oy - 24, 48, 48);
+      ctx.beginPath();
+      ctx.arc(ox, oy, 8, 0, TAU);
+      art.ink(ctx, '#e6d0ff', 2);
+    }
+    if (p.pets) {
+      art.shadow(ctx, x - 28, y + 17, 9);
+      ctx.font = `${19 + p.pets * 3}px ${EMOJI}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('🐹', x - 28, y + 8 - (p.moving ? Math.abs(Math.sin(now * 14)) * 6 : 0));
+    }
+    const top = y - (flags & 16 ? 78 : 60);
+    label(nameOf(id), x, top - 8, 12, color);
+    ctx.fillStyle = '#000b';
+    ctx.beginPath();
+    ctx.roundRect(x - 23, top, 46, 7, 3);
+    ctx.fill();
+    ctx.fillStyle = hp / max < 0.35 ? '#ff5454' : '#5ae08a';
+    ctx.fillRect(x - 21, top + 1.5, 42 * (hp / max), 4);
+  }
+
+  const seenAt = new Map();
+  const monsterHits = new Map();
+
+  function drawMonster(m, now, heroes) {
+    const { id, type, x, y, hp, flags } = m;
+    const target = heroes.reduce((best, p) => (Math.hypot(p.x - x, p.y - y) < Math.hypot(best.x - x, best.y - y) ? p : best), heroes[0]);
+    if (!seenAt.has(id)) {
+      seenAt.set(id, now);
+    }
+    const old = monsterHits.get(id);
+    if (!old || old.hp > hp) {
+      monsterHits.set(id, { hp, time: old ? now : -9 });
+    } else {
+      old.hp = hp;
+    }
+    m.hurt = Math.max(0, 1 - (now - monsterHits.get(id).time) * 7);
+    m.age = now - seenAt.get(id);
+    art.drawMonster(ctx, m, target ? Math.atan2(target.y - y, target.x - x) : 0, now);
+    const r = MONSTERS[type][1] * (flags & 16 ? 1.5 : 1);
+    if (flags & 8) {
+      ctx.fillStyle = '#7dff5a';
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath();
+        ctx.arc(x + Math.sin(now * 5 + id + i * 2) * r * 0.7, y - r - ((now * 30 + id * 7 + i * 9) % 18), 3.5, 0, TAU);
+        ctx.fill();
+      }
+    }
+    if (flags & 32 && kit.net.snaps.at(-1).g?.[0] === 'keys') {
+      ctx.font = `22px ${EMOJI}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('🔑', x, y - r * 2.4 + Math.sin(now * 4) * 3);
+    }
+    if (!BOSSES[type] && hp < 1 && type !== 'kiste' && type !== 'fass') {
+      const w = r * 2.2;
+      ctx.fillStyle = '#000b';
+      ctx.fillRect(x - w / 2 - 1.5, y - r * 1.9 - 1.5, w + 3, 7);
+      ctx.fillStyle = flags & 48 ? '#ffb02e' : '#ff5a6a';
+      ctx.fillRect(x - w / 2, y - r * 1.9, w * Math.max(0, hp), 4);
+    }
+  }
+
+  /** The boss gets a wide bar at the top of the screen. */
+  function drawBossBar(monsters) {
+    const boss = monsters.find((m) => BOSSES[m.type] && m.flags & 1);
+    if (!boss) {
+      return;
+    }
+    const w = Math.min(380, innerWidth * 0.62);
+    const x = (innerWidth - w) / 2;
+    const y = innerWidth < 700 ? 192 : 74;
+    label(BOSSES[boss.type], innerWidth / 2, y - 13, 17, '#ffd0c0');
+    ctx.fillStyle = '#000c';
+    ctx.beginPath();
+    ctx.roundRect(x - 3, y - 3, w + 6, 17, 8);
+    ctx.fill();
+    ctx.fillStyle = '#ff4a5a';
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(8, w * boss.hp), 11, 5);
+    ctx.fill();
+    ctx.fillStyle = '#fff5';
+    ctx.fillRect(x + 5, y + 2, Math.max(0, w * boss.hp - 10), 2.5);
+  }
+
   function drawExit(snap, now) {
     const room = map.rooms.find((r) => r.kind === 'exit');
     const x = (room.x + room.w / 2) * map.tile;
     const y = (room.y + room.h / 2) * map.tile;
-    ctx.fillStyle = '#2b1c14';
     ctx.beginPath();
-    ctx.roundRect(x - 40, y - 34, 80, 68, 8);
-    ctx.fill();
+    ctx.roundRect(x - 42, y - 36, 84, 72, 8);
+    art.ink(ctx, '#3a261a', 4);
     if (snap.open) {
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = ['#8a7ab0', '#65588a', '#443a63', '#231c38'][i];
-        ctx.fillRect(x - 33, y - 28 + i * 14, 66, 14);
+        ctx.fillStyle = ['#9a8ac4', '#6c5e94', '#43385f', '#1c152c'][i];
+        ctx.fillRect(x - 34 + i * 2, y - 29 + i * 14.5, 68 - i * 4, 14.5);
       }
+      ctx.globalAlpha = 0.5 + Math.sin(now * 4) * 0.15;
+      ctx.drawImage(art.glow('#5ae0b0'), x - 130, y - 130, 260, 260);
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = '#5ae0b0';
-      ctx.lineWidth = 4 + Math.sin(now * 5) * 2;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([16, 12]);
+      ctx.lineDashOffset = -now * 30;
       ctx.beginPath();
       ctx.arc(x, y, 78, 0, TAU);
       ctx.stroke();
+      ctx.setLineDash([]);
     } else {
-      ctx.fillStyle = '#8a5a35';
-      ctx.fillRect(x - 34, y - 28, 68, 56);
-      ctx.fillStyle = '#4a4458';
-      ctx.fillRect(x - 38, y - 12, 76, 7);
-      ctx.fillRect(x - 38, y + 8, 76, 7);
+      ctx.fillStyle = '#96643c';
+      ctx.fillRect(x - 35, y - 29, 70, 58);
+      ctx.fillStyle = '#7a4f2e';
+      ctx.fillRect(x - 12, y - 29, 3, 58);
+      ctx.fillRect(x + 11, y - 29, 3, 58);
+      ctx.fillStyle = '#5a5470';
+      ctx.fillRect(x - 40, y - 15, 80, 8);
+      ctx.fillRect(x - 40, y + 9, 80, 8);
+      ctx.font = `24px ${EMOJI}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('🔒', x, y + 1);
     }
   }
 
-  function drawLight(heroes, snap, now) {
+  function drawPlaces(snap, now) {
+    for (const [x, y, lit] of snap.pl) {
+      ctx.beginPath();
+      ctx.roundRect(x - 26, y - 22 + (lit ? 3 : 0), 52, 44, 8);
+      art.ink(ctx, lit ? '#8affc0' : '#8a86a0', 4);
+      ctx.fillStyle = lit ? '#fff' : '#5a566e';
+      ctx.beginPath();
+      ctx.arc(x, y + (lit ? 3 : 0), 10, 0, TAU);
+      ctx.fill();
+    }
+    for (const [id, kind, x, y] of snap.o) {
+      const float = Math.sin(now * 3 + id) * 4;
+      const color = { heart: '#ff6f8f', chest: '#ffd84a', gem: '#8ad8ff', well: '#7ac8ff', shop: '#ffd84a', altar: '#c77aff', bell: '#ffb04a' }[kind];
+      const size = kind === 'heart' ? 60 : 120;
+      ctx.globalAlpha = 0.45 + Math.sin(now * 3 + id) * 0.12;
+      ctx.drawImage(art.glow(color), x - size, y - size, size * 2, size * 2);
+      ctx.globalAlpha = 1;
+      art.shadow(ctx, x, y + 20, kind === 'heart' ? 11 : 22);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (kind === 'shop') {
+        // Market stall with a striped awning
+        ctx.font = `36px ${EMOJI}`;
+        ctx.fillStyle = '#fff';
+        ctx.fillText('🦝', x, y - 12 + float * 0.4);
+        ctx.beginPath();
+        ctx.roundRect(x - 48, y + 4, 96, 24, 5);
+        art.ink(ctx, '#a8693c');
+        ctx.font = `17px ${EMOJI}`;
+        ctx.fillText('🧃 🎴 🎲', x, y + 13);
+        for (let i = 0; i < 6; i++) {
+          ctx.beginPath();
+          ctx.roundRect(x - 54 + i * 18, y - 56, 18, 22, [0, 0, 8, 8]);
+          art.ink(ctx, i % 2 ? '#fff' : '#ff5a6a', 2);
+        }
+      } else {
+        ctx.font = `${kind === 'heart' ? 27 : 46}px ${EMOJI}`;
+        ctx.fillStyle = '#fff';
+        ctx.fillText(PLACES[kind], x, y + (kind === 'altar' || kind === 'well' ? 0 : float));
+      }
+      const text = { shop: 'Händler', altar: 'Wunschaltar', bell: 'Läuten: 3 Wellen, seltene Karte', well: 'Brunnen' }[kind];
+      if (text) {
+        label(text, x, y - 72, 13, color);
+      }
+    }
+  }
+
+  function drawLight(heroes, snap, now, torches) {
     const s = 0.25;
+    const dim = map.quirk === 'dunkel';
     dctx.setTransform(1, 0, 0, 1, 0, 0);
     dctx.globalCompositeOperation = 'source-over';
+    dctx.globalAlpha = 1;
     dctx.clearRect(0, 0, dark.width, dark.height);
-    dctx.fillStyle = map.quirk === 'dunkel' ? '#07050de8' : '#0d0a16b8';
+    dctx.fillStyle = dim ? '#07050dee' : '#0b0716cc';
     dctx.fillRect(0, 0, dark.width, dark.height);
     dctx.globalCompositeOperation = 'destination-out';
+    const at = (x, y) => [((x - camera.x) * zoom + innerWidth / 2) * s, ((y - camera.y) * zoom + innerHeight / 2) * s];
     const hole = (x, y, r, power) => {
-      const px = ((x - camera.x) * zoom + innerWidth / 2) * s;
-      const py = ((y - camera.y) * zoom + innerHeight / 2) * s;
+      const [px, py] = at(x, y);
       const pr = r * zoom * s;
-      if (px < -pr || py < -pr || px > dark.width + pr || py > dark.height + pr) {
-        return;
+      if (px > -pr && py > -pr && px < dark.width + pr && py < dark.height + pr) {
+        dctx.globalAlpha = power;
+        dctx.drawImage(art.glow('#000000'), px - pr, py - pr, pr * 2, pr * 2);
       }
-      const light = dctx.createRadialGradient(px, py, 0, px, py, pr);
-      light.addColorStop(0, `rgba(0,0,0,${power})`);
-      light.addColorStop(0.55, `rgba(0,0,0,${power * 0.8})`);
-      light.addColorStop(1, 'rgba(0,0,0,0)');
-      dctx.fillStyle = light;
-      dctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
     };
-    const reach = map.quirk === 'dunkel' ? 210 : 420;
     for (const p of heroes) {
-      hole(p.x, p.y, reach + Math.sin(now * 8 + p.id) * 6, 1);
+      const reach = (dim ? 230 : 430) + Math.sin(now * 8 + p.id) * 6;
+      hole(p.x, p.y, reach, 1);
+      hole(p.x, p.y, reach * 0.75, 0.8);
+    }
+    for (const [tx, ty] of torches) {
+      hole((tx + 0.5) * 48, (ty + 0.8) * 48, (dim ? 120 : 230) + Math.sin(now * 11 + tx) * 8, 0.85);
     }
     for (const shot of shots.values()) {
-      hole(shot.x, shot.y, 80, 0.7);
+      hole(shot.x, shot.y, 90, 0.7);
     }
     for (const o of snap.o) {
-      hole(o[2], o[3], 100, 0.8);
+      hole(o[2], o[3], 130, 0.85);
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(dark, 0, 0, innerWidth, innerHeight);
+    // Colored light on top of the darkness
+    ctx.globalCompositeOperation = 'lighter';
+    const shine = (x, y, r, color, power) => {
+      const [px, py] = at(x, y).map((value) => value / s);
+      const pr = r * zoom;
+      ctx.globalAlpha = power;
+      ctx.drawImage(art.glow(color), px - pr, py - pr, pr * 2, pr * 2);
+    };
+    const { light } = theme();
+    for (const [tx, ty] of torches) {
+      shine((tx + 0.5) * 48, (ty + 0.7) * 48, 150, light, 0.24 + Math.sin(now * 11 + tx) * 0.03);
+    }
+    for (const shot of shots.values()) {
+      shine(shot.x, shot.y, 46, shotColor(shot.kind), 0.5);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* Dust, spores or embers, depending on the region */
+  const motes = Array.from({ length: 34 }, () => ({ x: Math.random(), y: Math.random(), z: 0.4 + Math.random() * 0.9, t: Math.random() * 9 }));
+  function drawMotes(now, dt) {
+    const { dust } = theme();
+    const rise = map.biome === 4 ? -0.05 : map.biome === 1 ? 0.045 : -0.008;
+    ctx.fillStyle = dust;
+    for (const mote of motes) {
+      mote.y = (mote.y + rise * mote.z * dt + 1) % 1;
+      const x = (((mote.x * innerWidth - camera.x * zoom * mote.z * 0.6 + Math.sin(now * 0.7 + mote.t) * 22) % innerWidth) + innerWidth) % innerWidth;
+      const y = (((mote.y * innerHeight - camera.y * zoom * mote.z * 0.6) % innerHeight) + innerHeight) % innerHeight;
+      ctx.globalAlpha = 0.2 + Math.sin(now * 1.6 + mote.t) * 0.16;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.3 + mote.z * 1.3, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawStains() {
+    for (const s of stains) {
+      ctx.globalAlpha = 0.38;
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      for (const [dx, dy, r] of s.blobs) {
+        ctx.moveTo(s.x + dx + r, s.y + dy);
+        ctx.ellipse(s.x + dx, s.y + dy, r, r * 0.6, 0, 0, TAU);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawEffects(dt, heroes) {
@@ -1001,37 +966,49 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
         }
       }
     };
-    age(slashes, 0.16, (s) => {
+    age(slashes, 0.2, (s) => {
       const p = heroes.find((o) => o.id === s.id);
       if (p) {
-        ctx.strokeStyle = `rgba(255, 246, 214, ${1 - s.age})`;
-        ctx.lineWidth = 13 * (1 - s.age * 0.6);
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, s.range * 0.82, s.angle - 1 + s.age * 0.7, s.angle - 0.3 + s.age * 1.3);
-        ctx.stroke();
+        // Crescent that gets thinner towards the start of the swing
+        const from = s.angle - 1.15;
+        const to = from + 2.3 * Math.min(1, s.age * 2.4);
+        ctx.globalAlpha = 1 - s.age;
+        for (const [inner, color] of [[0.52, '#ffd98a'], [0.72, '#ffffff']]) {
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, s.range, from, to);
+          ctx.quadraticCurveTo(p.x + Math.cos((from + to) / 2) * s.range * inner, p.y + Math.sin((from + to) / 2) * s.range * inner, p.x + Math.cos(from) * s.range, p.y + Math.sin(from) * s.range);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
     });
-    age(rings, 0.38, (r) => {
+    age(rings, 0.42, (r) => {
+      const size = r.r * (0.3 + 0.7 * Math.sqrt(r.age));
+      ctx.globalAlpha = (1 - r.age) * 0.7;
+      ctx.drawImage(art.glow(r.color), r.x - size, r.y - size, size * 2, size * 2);
       ctx.globalAlpha = 1 - r.age;
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = 9 * (1 - r.age) + 1;
+      ctx.lineWidth = 10 * (1 - r.age) + 1;
       ctx.beginPath();
-      ctx.arc(r.x, r.y, r.r * (0.3 + 0.7 * Math.sqrt(r.age)), 0, TAU);
+      ctx.arc(r.x, r.y, size, 0, TAU);
       ctx.stroke();
       ctx.globalAlpha = 1;
     });
-    age(bolts, 0.18, (b) => {
-      ctx.strokeStyle = '#d6f4ff';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      b.points.slice(1).forEach(([x, y]) => {
-        const [x0, y0] = b.points[0];
-        ctx.moveTo(x0, y0);
-        ctx.lineTo((x0 + x) / 2 + (Math.random() - 0.5) * 34, (y0 + y) / 2 + (Math.random() - 0.5) * 34);
-        ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+    age(bolts, 0.2, (b) => {
+      const [x0, y0] = b.points[0];
+      const kinks = b.points.slice(1).map(([x, y]) => [x, y, (x0 + x) / 2 + (Math.random() - 0.5) * 38, (y0 + y) / 2 + (Math.random() - 0.5) * 38]);
+      for (const [width, color] of [[11, '#6ab8ff55'], [3.5, '#f0faff']]) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (const [x, y, kx, ky] of kinks) {
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(kx, ky);
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
     });
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
@@ -1044,8 +1021,11 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       p.y += p.vy * dt;
       p.vx *= 1 - 3 * dt;
       p.vy *= 1 - 3 * dt;
+      const size = p.size * Math.min(1, p.life * 5);
       ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, size * 0.7, 0, TAU);
+      ctx.fill();
     }
   }
 
@@ -1057,19 +1037,25 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
         zones.splice(i, 1);
         continue;
       }
-      ctx.fillStyle = '#ff3a4a30';
+      const color = z.friendly ? '#5ac8ff' : '#ff3a4a';
+      ctx.fillStyle = `${color}30`;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#ff3a4a60';
+      ctx.fillStyle = `${color}66`;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r * z.age, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = '#ff6a6a';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r, 0, TAU);
       ctx.stroke();
+      if (z.friendly) {
+        ctx.beginPath();
+        ctx.arc(z.x, z.y - (1 - z.age) * 420, 15, 0, TAU);
+        art.ink(ctx, '#ff9a4a');
+      }
     }
   }
 
@@ -1084,22 +1070,45 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(Math.atan2(s.vy, s.vx));
-      ctx.fillStyle = shotColor(s.kind);
+      const color = shotColor(s.kind);
       if (s.kind === 'jaeger') {
-        ctx.fillRect(-15, -2, 28, 4);
+        ctx.fillStyle = '#ffffff30';
+        ctx.fillRect(-46, -1.5, 32, 3);
+        ctx.beginPath();
+        ctx.rect(-15, -2, 24, 4);
+        art.ink(ctx, '#d8a066', 2);
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(8, -5);
+        ctx.lineTo(8, 5);
+        ctx.closePath();
+        art.ink(ctx, '#eaf1fb', 2);
         ctx.fillStyle = '#ff6a5a';
-        ctx.fillRect(-17, -4, 6, 8);
+        ctx.fillRect(-18, -4.5, 7, 9);
+      } else if (s.kind === 'wave') {
+        ctx.fillStyle = '#fff3c8cc';
+        ctx.beginPath();
+        ctx.arc(-14, 0, 32, -0.95, 0.95);
+        ctx.quadraticCurveTo(8, 0, -14 + Math.cos(0.95) * 32, -Math.sin(0.95) * 32);
+        ctx.fill();
+      } else if (s.kind === 'nut') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 7, 5, 0, 0, TAU);
+        art.ink(ctx, '#c98652', 2);
       } else {
-        const r = s.kind === 'magier' ? 11 : 8;
+        const r = s.kind === 'magier' ? 11 : s.kind === 'foe' ? 8 : 7;
+        ctx.fillStyle = `${color}66`;
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(-r * 3.6, Math.sin(now * 40) * 3);
+        ctx.lineTo(0, r);
+        ctx.fill();
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, TAU);
-        ctx.moveTo(0, -r * 0.8);
-        ctx.lineTo(-r * 2.6, 0);
-        ctx.lineTo(0, r * 0.8);
-        ctx.fill();
+        art.ink(ctx, color, s.kind === 'foe' ? 2.5 : 0.1);
         ctx.fillStyle = '#fff';
         ctx.beginPath();
-        ctx.arc(1, 0, r * 0.45, 0, TAU);
+        ctx.arc(1.5, -1, r * 0.48, 0, TAU);
         ctx.fill();
       }
       ctx.restore();
@@ -1154,7 +1163,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
       const mine = p[0] === kit.myId && own.state;
       return {
         id: p[0], x: mine ? own.state.x : jump ? p[1] : mixIn(q[1], p[1], t), y: mine ? own.state.y : jump ? p[2] : mixIn(q[2], p[2], t),
-        hp: p[5], max: p[6], flags: p[7] | (mine && own.state.dash > 0 ? 2 : 0), face: p[8], revive: p[11], orbs: p[12],
+        hp: p[5], max: p[6], flags: p[7] | (mine && own.state.dash > 0 ? 2 : 0), face: p[8], revive: p[11], orbs: p[12], pets: p[13],
         moving: mine ? Math.hypot(own.state.vx, own.state.vy) > 25 : Math.hypot(p[3], p[4]) > 25,
       };
     });
@@ -1174,24 +1183,31 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     ctx.translate(innerWidth / 2 + (kit.calm ? 0 : (Math.random() - 0.5) * shake), innerHeight / 2 + (kit.calm ? 0 : (Math.random() - 0.5) * shake));
     ctx.scale(zoom, zoom);
     ctx.translate(-camera.x, -camera.y);
-    drawFloor();
+    if (!prepared) {
+      prepared = map;
+      art.setMap(map, zoom * ratio);
+    }
+    const reachX = innerWidth / 2 / zoom + 30;
+    const reachY = innerHeight / 2 / zoom + 30;
+    const area = [camera.x - reachX, camera.y - reachY, camera.x + reachX, camera.y + reachY];
+    const torches = map.torches.filter(([x, y]) => Math.abs(x * 48 - camera.x) < reachX + 120 && Math.abs(y * 48 - camera.y) < reachY + 120);
+    art.drawFloor(ctx, ...area);
+    drawStains();
+    art.drawSpikes(ctx, ...area, (a.n + (b.n - a.n) * t) / 1000);
+    torches.forEach((torch) => art.drawTorch(ctx, torch, now));
     drawExit(b, now);
     drawZones(dt);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const [id, kind, x, y] of b.o) {
-      shadow(x, y + 8, 18);
-      ctx.fillStyle = '#fff';
-      ctx.font = `${kind === 'heart' ? 28 : 44}px ${EMOJI}`;
-      ctx.fillText({ heart: '❤️', chest: '🎁', well: '⛲' }[kind], x, y + Math.sin(now * 3 + id) * 4);
-    }
+    drawPlaces(b, now);
     const figures = [...monsters.map((m) => [m.y, () => drawMonster(m, now, heroes)]), ...heroes.map((p) => [p.y, () => drawHero(p, now)])];
     figures.sort((m, n) => m[0] - n[0]).forEach(([, draw]) => draw());
     drawShots(now, dt);
     drawEffects(dt, heroes);
     ctx.save();
-    drawLight(heroes, b, now);
+    drawLight(heroes, b, now, torches);
     ctx.restore();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawMotes(now, dt);
+    drawBossBar(monsters);
     // Numbers stay readable above the darkness.
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     for (let i = numbers.length - 1; i >= 0; i--) {
