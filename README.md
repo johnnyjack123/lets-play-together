@@ -35,6 +35,8 @@ docker compose up -d
 
 Update: `docker compose pull && docker compose up -d`
 
+`latest` ist immer der neueste Stand. Feste Versionen gibt es als `:1.0.0` und so weiter; sie entstehen aus Git-Tags wie `v1.0.0`.
+
 **Fortschritt mitnehmen:** Server auf dem PC beenden, den Ordner `save` neben die `docker-compose.yml` kopieren, dann starten. Zum Beispiel: `scp -r save docker-compose.yml benutzer@server:spieleabend/`
 
 **Eigene Domain mit HTTPS:** Reverse Proxy auf Port 3000 zeigen lassen, WebSockets erlauben, den Host-Header durchreichen (Caddy macht beides von selbst) und in der `docker-compose.yml` `PUBLIC_URL` und `TRUST_PROXY: "on"` setzen. Dann funktioniert auch das Lenken per Kippen ohne Zertifikatswarnung.
