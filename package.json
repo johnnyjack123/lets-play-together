@@ -1,0 +1,17 @@
+{
+  "name": "lets-play-together",
+  "version": "1.0.0",
+  "description": "Browser multiplayer games for a game night",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "better-auth": "1.7.32"
+  }
+}

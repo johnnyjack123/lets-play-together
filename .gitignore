@@ -1,0 +1,16 @@
+node_modules/
+save/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*
+*.pem
+*.key
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
