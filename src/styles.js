@@ -51,7 +51,9 @@ a.tool { color: inherit; text-decoration: none; display: grid; place-items: cent
 h1 { font-size: clamp(38px, 10.5vw, 112px); line-height: .95; letter-spacing: -.045em; color: var(--ink);
   text-shadow: 0 .045em 0 #ff3d8b, 0 .09em 0 #8b2bd6, 0 .13em .3em rgba(255, 61, 139, .55); transform: rotate(-3deg); }
 .tag { font-size: clamp(16px, 2.4vw, 22px); margin: 30px 0 24px; }
-#account { display: inline-block; margin-top: 14px; padding: 8px 14px; color: #fff; font-size: 15px; }
+.links { display: flex; gap: 6px 18px; justify-content: center; flex-wrap: wrap; margin-top: 14px; } .links a { color: #fff; font-size: 15px; padding: 6px; }
+#lobby { font-weight: 700; font-size: 16px; color: #ffe08a; margin-bottom: 14px; } #lobby:empty { display: none; }
+#go:disabled { opacity: .4; }
 #joinForm { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 #name { font: inherit; font-size: 20px; width: 230px; height: 58px; padding: 0 20px; border-radius: 16px; border: 2px solid #6a4bb8;
   background: #150e33; color: #fff; text-align: center; user-select: text; -webkit-user-select: text; }

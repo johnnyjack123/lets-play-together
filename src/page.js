@@ -31,11 +31,12 @@ ${styles}</style>
 <div id="join" class="overlay"><div class="panel">
   <h1 class="big">RAUSSCHMISS</h1>
   <p class="tag">Schubs alle von der Platte. Wer rausfliegt, wirft mit Tomaten.</p>
+  <p id="lobby"></p>
   <form id="joinForm">
     <input id="name" maxlength="14" autocomplete="off" spellcheck="false" aria-label="Dein Name" placeholder="Dein Name">
     <button id="go">Rauf auf die Platte</button>
   </form>
-  <a id="account" href="/konto" hidden></a>
+  <div class="links"><a id="account" href="/konto" hidden></a><a id="friends" href="/freunde">Freunde &amp; Lobbys</a></div>
   <div id="status" role="status"></div>
   <div class="info">
     <canvas id="qr" aria-label="QR-Code zum Mitspielen"></canvas>

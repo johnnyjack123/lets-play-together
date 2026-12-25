@@ -143,6 +143,8 @@ const REGIONS = [
 /* Spikes come out for the first part of every period, in seconds. The browser draws the same rhythm. */
 const SPIKE_PERIOD = 2.6;
 const SPIKE_TIME = 0.8;
+/* Unfinished runs remembered per player */
+const HERO_LIMIT = 8;
 /* Counters of a hero that belong to the run, next to the cards */
 const RUN_FIELDS = ['picks', 'spare', 'dice', 'fine', 'blood', 'curse'];
 const HP_GROWTH = 1.42;
@@ -157,14 +159,16 @@ export class CryptGame extends Roster {
   /**
    * @param {any} [saved] - Result of an earlier `save()`; anything unusable is ignored.
    * @param {() => number} [random] - Random source in [0, 1), replaceable for tests.
+   * @param {CryptGame | null} [home] - For a lobby: the public game, whose gold and permanent upgrades also count here.
    */
-  constructor(saved = null, random = Math.random) {
+  constructor(saved = null, random = Math.random, home = null) {
     super({ random, botNames: ['Azubi Kevin', 'Tante Erna', 'Hausgeist'], minimum: 2 });
     /** Set when there is something new to save. @type {boolean} */
     this.changed = false;
     this.record = Number.isInteger(saved?.record) && saved.record > 0 ? saved.record : 0;
-    this.profiles = new Map();
-    for (const profile of Array.isArray(saved?.profiles) ? saved.profiles : []) {
+    this.home = home;
+    this.profiles = home ? home.profiles : new Map();
+    for (const profile of !home && Array.isArray(saved?.profiles) ? saved.profiles : []) {
       if (typeof profile?.token === 'string') {
         this.profiles.set(profile.token, {
           token: profile.token, name: String(profile.name ?? ''), gold: Number.isFinite(profile.gold) && profile.gold > 0 ? profile.gold : 0,
@@ -172,7 +176,7 @@ export class CryptGame extends Roster {
           forever: Object.fromEntries(Object.entries(profile.forever ?? {})
             .filter(([id, level]) => Object.hasOwn(FOREVER, id) && Number.isInteger(level) && level > 0)
             .map(([id, level]) => [id, Math.min(FOREVER[id][3], level)])),
-          hero: this.cleanHero(profile.hero),
+          heroes: Object.fromEntries(Object.entries(profile.heroes ?? (profile.hero ? { [profile.hero.run]: profile.hero } : {})).slice(-HERO_LIMIT).map(([run, hero]) => [run, this.cleanHero(hero)])),
         });
       }
     }
@@ -206,7 +210,7 @@ export class CryptGame extends Roster {
       profile = [...this.profiles.values()].find((o) => !used.has(o) && !o.token.startsWith('user:') && o.name.toLowerCase() === p.name.toLowerCase());
     }
     const kinds = Object.keys(CLASSES);
-    profile ??= { token: token || `guest-${Date.now()}-${p.id}`, name: p.name, gold: 0, kind: kinds[Math.floor(this.random() * kinds.length)], forever: {}, hero: null };
+    profile ??= { token: token || `guest-${Date.now()}-${p.id}`, name: p.name, gold: 0, kind: kinds[Math.floor(this.random() * kinds.length)], forever: {}, heroes: {} };
     if (!bot) {
       if (token && profile.token !== token && !this.profiles.has(token)) {
         this.profiles.delete(profile.token);
@@ -440,7 +444,7 @@ export class CryptGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { record: this.record, run: this.checkpoint, profiles: [...this.profiles.values()] };
+    return { record: this.record, run: this.checkpoint, ...(!this.home && { profiles: [...this.profiles.values()] }) };
   }
 
   /* ---------- Run and floors ---------- */
@@ -465,7 +469,7 @@ export class CryptGame extends Roster {
 
   startRun() {
     this.phase = 'run';
-    const from = this.checkpoint ?? { id: `${Date.now()}`, floor: 1, level: 1, xp: 0, kills: 0, earned: 0 };
+    const from = this.checkpoint ?? { id: `r${Date.now()}-${Math.floor(Math.random() * 1e6)}`, floor: 1, level: 1, xp: 0, kills: 0, earned: 0 };
     this.runId = from.id;
     this.level = from.level;
     this.xp = from.xp;
@@ -520,16 +524,19 @@ export class CryptGame extends Roster {
 
   /** Keeps the cards of a hero in the profile, so that they are still there after a break. */
   remember(p) {
-    p.profile.hero = { run: this.runId, level: this.level, cards: { ...p.cards } };
-    for (const field of RUN_FIELDS) {
-      p.profile.hero[field] = p[field] ?? 0;
+    const { heroes } = p.profile;
+    delete heroes[this.runId];
+    heroes[this.runId] = { level: this.level, cards: { ...p.cards }, ...Object.fromEntries(RUN_FIELDS.map((field) => [field, p[field] ?? 0])) };
+    // Everybody can be in several unfinished runs, one per lobby. The oldest ones are forgotten.
+    for (const run of Object.keys(heroes).slice(0, -HERO_LIMIT)) {
+      delete heroes[run];
     }
   }
 
   /** Gives a hero the cards from earlier in this run; newcomers catch up with most of what the others have. */
   equip(p) {
-    const { hero } = p.profile;
-    const known = hero?.run === this.runId;
+    const hero = Object.hasOwn(p.profile.heroes, this.runId) ? p.profile.heroes[this.runId] : null;
+    const known = hero !== null;
     p.cards = known ? { ...hero.cards } : {};
     p.offer = null;
     for (const field of RUN_FIELDS) {
@@ -546,10 +553,10 @@ export class CryptGame extends Roster {
 
   cleanHero(hero) {
     const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
-    return hero && typeof hero === 'object' ? {
-      run: String(hero.run), level: count(hero.level), ...Object.fromEntries(RUN_FIELDS.map((field) => [field, count(hero[field])])),
-      cards: Object.fromEntries(Object.entries(hero.cards ?? {}).filter(([id, n]) => Object.hasOwn(CARDS, id) && count(n)).map(([id, n]) => [id, Math.min(CARDS[id][3], n)])),
-    } : null;
+    return {
+      level: count(hero?.level), ...Object.fromEntries(RUN_FIELDS.map((field) => [field, count(hero?.[field])])),
+      cards: Object.fromEntries(Object.entries(hero?.cards ?? {}).filter(([id, n]) => Object.hasOwn(CARDS, id) && count(n)).map(([id, n]) => [id, Math.min(CARDS[id][3], n)])),
+    };
   }
 
   startPoint(index) {
@@ -924,6 +931,9 @@ export class CryptGame extends Roster {
 
   endRun() {
     this.checkpoint = null;
+    for (const p of this.players.values()) {
+      delete p.profile.heroes[this.runId];
+    }
     const bonus = this.floor * 10;
     for (const p of this.players.values()) {
       p.profile.gold += bonus;

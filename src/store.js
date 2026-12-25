@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,6 +43,15 @@ export function loadProgress(name) {
     console.error(`  Spielstand war beschädigt und liegt jetzt als ${name}.json.broken im Ordner save.`);
     return null;
   }
+}
+
+/**
+ * Deletes the progress of a closed lobby.
+ *
+ * @param {string} name - Name of the file; must not come from a client.
+ */
+export function deleteProgress(name) {
+  rmSync(fileOf(name), { force: true });
 }
 
 /**

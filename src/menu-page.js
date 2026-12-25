@@ -15,7 +15,8 @@ main { width: min(1120px, 100%); margin: auto; padding: 34px 18px; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 28px; }
 header h1 { transform: none; font-size: clamp(34px, 8vw, 76px); text-shadow: 0 .06em 0 #7b6cff; }
 header p { margin-top: 16px; font-size: 18px; line-height: 1.5; }
-#account { display: inline-block; margin-top: 14px; padding: 11px 18px; border-radius: 14px; background: #7b6cff; color: #fff; font-weight: 800; text-decoration: none; }
+.links { justify-content: flex-start; gap: 10px; }
+.links a { padding: 11px 18px; border-radius: 14px; background: #7b6cff; color: #fff; font-weight: 800; text-decoration: none; } #friends { background: #2b2158; }
 .games { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
 .game { display: block; color: inherit; text-decoration: none; border-radius: 24px; overflow: hidden; background: #150e33;
   outline: 3px solid transparent; transition: transform .15s, outline-color .15s; }
@@ -32,7 +33,7 @@ header p { margin-top: 16px; font-size: 18px; line-height: 1.5; }
 </head>
 <body>
 <main>
-<header><div><h1 class="big">Spieleabend</h1><p>Alle ins selbe WLAN, Spiel aussuchen, los.<br><strong id="url"></strong></p><a id="account" href="/konto">Anmelden und Fortschritt sichern</a></div>
+<header><div><h1 class="big">Spieleabend</h1><p>Alle ins selbe WLAN, Spiel aussuchen, los.<br><strong id="url"></strong></p><div class="links"><a id="account" href="/konto">Anmelden und Fortschritt sichern</a><a id="friends" href="/freunde">Freunde &amp; Lobbys</a></div></div>
 <canvas id="qr" aria-label="QR-Code zu dieser Seite"></canvas></header>
 <div class="games">
 <a class="game" href="/rausschmiss" style="--c:#ff3d8b">
@@ -85,7 +86,10 @@ async function refresh() {
     // Server is restarting; the next attempt follows anyway.
   }
 }
-fetch('/account').then((response) => response.json()).then(({ name }) => {
+fetch('/account').then((response) => response.json()).then(({ name, asked }) => {
+  if (asked) {
+    document.getElementById('friends').textContent = 'Freunde & Lobbys (' + asked + ' neu)';
+  }
   if (name) {
     document.getElementById('account').textContent = 'Angemeldet: ' + name;
   }
