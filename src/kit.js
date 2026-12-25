@@ -77,9 +77,14 @@ export function createKit(createQr, options) {
     flush();
   }
 
+  // A lobby is a separate room of the same game.
+  const lobbyCode = new URLSearchParams(location.search).get('lobby');
+  const roomPath = options.room + (lobbyCode ? `~${encodeURIComponent(lobbyCode)}` : '');
+  const pagePath = location.pathname + (lobbyCode ? `?lobby=${encodeURIComponent(lobbyCode)}` : '');
+
   function connect() {
     if (useStream) {
-      const source = new EventSource(`/stream/${options.room}`);
+      const source = new EventSource(`/stream/${roomPath}`);
       stream = { id: '', source };
       source.onmessage = (event) => receive(JSON.parse(event.data));
       source.onerror = () => {
@@ -91,7 +96,7 @@ export function createKit(createQr, options) {
       return;
     }
     let opened = false;
-    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${options.room}`);
+    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${roomPath}`);
     socket.onopen = () => {
       opened = true;
     };
@@ -158,6 +163,9 @@ export function createKit(createQr, options) {
       store.set('sessionStorage', 'rs-rejoin', '');
       $('status').textContent = '';
       kit.banner('', '');
+      if (message.lobby) {
+        $('lobby').textContent = `Lobby von ${message.lobby.owner}, ${message.lobby.access === 'link' ? 'offen für alle mit dem Link' : 'nur für Freunde'}`;
+      }
       showLink(message);
       if (wantsToPlay) {
         requestJoin();
@@ -170,6 +178,18 @@ export function createKit(createQr, options) {
       $('name').blur();
       renderScores();
       options.onJoin?.();
+    } else if (message.t === 'denied') {
+      kicked = true;
+      wantsToPlay = false;
+      $('go').disabled = true;
+      $('status').textContent = message.guest ? `${message.text} Melde dich an, falls du dazugehörst.` : message.text;
+      $('join').hidden = false;
+      $('hud').hidden = true;
+      kit.banner('', '');
+      if ($('game')) {
+        // The menus of a running game would cover the explanation.
+        $('game').hidden = true;
+      }
     } else if (message.t === 'full' || message.t === 'bye') {
       wantsToPlay = false;
       kicked = message.t === 'bye';
@@ -187,8 +207,8 @@ export function createKit(createQr, options) {
     // The own HTTPS twin has a certificate warning, so others are better off with the plain address.
     const twin = location.protocol === 'https:' && location.port === String(httpsPort);
     const origin = local && urls.length > 0 ? urls[0] : twin ? `http://${location.hostname}:${httpPort}` : location.origin;
-    kit.drawQr($('qr'), origin + location.pathname);
-    $('url').textContent = origin + location.pathname;
+    kit.drawQr($('qr'), origin + pagePath);
+    $('url').textContent = origin + pagePath;
   }
 
   kit.drawQr = (target, url) => {
@@ -398,7 +418,8 @@ export function createKit(createQr, options) {
   fetch('/account').then((response) => response.json()).then(({ name }) => {
     const link = $('account');
     link.textContent = name ? `Angemeldet: ${name}` : 'Anmelden, damit dein Fortschritt bleibt';
-    link.href = `/konto?zu=${location.pathname}`;
+    link.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
+    $('friends').href = `/freunde?spiel=${options.room}`;
     link.hidden = false;
     if (name && !store.get('localStorage', 'rs-name')) {
       $('name').value = name;

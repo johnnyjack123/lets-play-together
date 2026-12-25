@@ -22,7 +22,11 @@ Eine Sammlung von Browserspielen für 1 bis 16 Leute im selben Netzwerk. Braucht
 
 **Konten:** Oben auf der Startseite anmelden, dann gehört der Fortschritt zum Konto und ist auf jedem Gerät da. Ohne Konto wirst du nur am Namen wiedererkannt. Wer schon gespielt hat, tritt nach dem Anmelden einmal mit dem bisherigen Spielernamen bei, dann wandert der alte Fortschritt ins Konto. Technik: [Better Auth](https://better-auth.com) mit SQLite. Passwort vergessen: `node tools/reset-password.js "Name"` (im Container: `docker exec -u node spieleabend node tools/reset-password.js "Name"`).
 
-**Spielstände:** liegen im Ordner `save`: eine Datei pro Spiel, `accounts.db` mit den Konten und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
+**Admin:** Beim allerersten Start legt der Server das Konto `admin` an und schreibt das Passwort einmalig in die Ausgabe (im Container: `docker logs spieleabend`). Unter `/konto` kann der Admin die Registrierung öffnen und schließen und Einladungscodes erzeugen, die für genau ein Konto gelten. Passwort verpasst: siehe oben, mit dem Namen `admin`.
+
+**Freunde und Lobbys:** Unter `/freunde` Leute über ihren Kontonamen anfragen, sehen, wer gerade spielt, und Lobbys aufmachen: eigene Runden neben der öffentlichen, nur für Freunde oder für alle mit dem Link. Jede Lobby hat ihren eigenen Spielstand, nur Gold und dauerhafte Upgrades aus KELLERKINDER gelten überall.
+
+**Spielstände:** liegen im Ordner `save`: eine Datei pro Spiel und Lobby, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
 
 ## Auf dem Server mit Docker
 

@@ -288,8 +288,12 @@ export function runClient(createQr, createNetcode, motion) {
     }
   }
 
+  // A lobby is a separate room of the same game.
+  const lobbyCode = new URLSearchParams(location.search).get('lobby');
+  const pagePath = location.pathname + (lobbyCode ? `?lobby=${encodeURIComponent(lobbyCode)}` : '');
+
   function connect() {
-    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/rausschmiss`);
+    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/rausschmiss${lobbyCode ? `~${encodeURIComponent(lobbyCode)}` : ''}`);
     socket.onopen = () => {
       $('status').textContent = '';
       if (wantsToPlay) {
@@ -338,6 +342,9 @@ export function runClient(createQr, createNetcode, motion) {
         location.reload();
       }
       build = message.build;
+      if (message.lobby) {
+        $('lobby').textContent = `Lobby von ${message.lobby.owner}, ${message.lobby.access === 'link' ? 'offen für alle mit dem Link' : 'nur für Freunde'}`;
+      }
       showLink(message.urls);
     } else if (message.t === 'you') {
       myId = message.id;
@@ -346,6 +353,13 @@ export function runClient(createQr, createNetcode, motion) {
       $('botButton').hidden = false;
       $('name').blur();
       renderScores();
+    } else if (message.t === 'denied') {
+      kicked = true;
+      wantsToPlay = false;
+      $('go').disabled = true;
+      $('status').textContent = message.guest ? `${message.text} Melde dich an, falls du dazugehörst.` : message.text;
+      $('join').hidden = false;
+      $('hud').hidden = true;
     } else if (message.t === 'full' || message.t === 'bye') {
       wantsToPlay = false;
       kicked = message.t === 'bye';
@@ -359,7 +373,7 @@ export function runClient(createQr, createNetcode, motion) {
 
   function showLink(urls) {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    const url = (local && urls.length > 0 ? urls[0] : location.origin) + location.pathname;
+    const url = (local && urls.length > 0 ? urls[0] : location.origin) + pagePath;
     $('url').textContent = url;
     const grid = createQr(url);
     const target = $('qr');
@@ -675,7 +689,8 @@ export function runClient(createQr, createNetcode, motion) {
   fetch('/account').then((response) => response.json()).then(({ name }) => {
     const link = $('account');
     link.textContent = name ? `Angemeldet: ${name}` : 'Anmelden, damit dein Fortschritt bleibt';
-    link.href = `/konto?zu=${location.pathname}`;
+    link.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
+    $('friends').href = '/freunde?spiel=rausschmiss';
     link.hidden = false;
     if (name && !store.get('localStorage', 'rs-name')) {
       $('name').value = name;

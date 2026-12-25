@@ -47,8 +47,8 @@ jobs:
           curl -sf localhost:3000/keller.js > /dev/null
           curl -sf -H 'Origin: http://localhost:3000' -d '{"name":"Test","password":"smoke-test"}' localhost:3000/account/signup
           docker exec smoke node tools/reset-password.js Test > /dev/null
+          docker logs smoke 2>&1 | grep -q 'Admin-Konto angelegt'
           docker stop smoke
-          docker logs smoke
           sudo test -s data/accounts.db
       - uses: docker/login-action@v4
         with:

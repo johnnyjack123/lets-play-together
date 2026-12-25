@@ -107,7 +107,7 @@ export function runRace(createKit, createQr, createNetcode, motion, buildTrack) 
       const box = kit.element('div', '');
       box.id = 'gyro';
       const link = kit.element('a', 'Mit Kippen lenken');
-      link.href = `https://${location.hostname}:${httpsPort}/rennen`;
+      link.href = `https://${location.hostname}:${httpsPort}/rennen${location.search}`;
       box.append(link, kit.element('span',
         'Den Bewegungssensor gibt es nur über HTTPS. Dein Browser warnt gleich, weil das Zertifikat von diesem Spiel selbst stammt. ' +
         'Android: „Erweitert“, dann „Weiter“. iPhone: „Details einblenden“, dann „Website öffnen“.'));

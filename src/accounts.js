@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
 import { username } from 'better-auth/plugins/username';
+import { Social } from './social.js';
 import { dataFile, loadProgress, saveProgress } from './store.js';
 
 /** Internal address of the auth library; the real host is checked before a request gets that far. */
@@ -11,6 +12,7 @@ const ACTIONS = {
   signup: '/sign-up/email',
   signin: '/sign-in/username',
   signout: '/sign-out',
+  password: '/change-password',
 };
 const YEAR = 365 * 24 * 3600;
 
@@ -28,21 +30,25 @@ function loadSecret() {
 }
 
 /**
- * Opens the account database and creates missing tables.
+ * Opens the account database and creates missing tables. The very first start also creates the administrator
+ * and prints the password once, so that it can be read in the logs of the container.
  *
  * @param {{file?: string, secret?: string, signup?: boolean}} [options] - Database file, signing key and
- *   whether strangers may create accounts; the defaults come from the data folder and the environment.
- * @returns {Promise<any>} The Better Auth instance.
+ *   whether strangers may create accounts until the administrator changes it; the defaults come from the data folder and the environment.
+ * @returns {Promise<{auth: any, social: Social}>} The Better Auth instance, and friends, lobbies and settings.
  */
 export async function openAccounts({ file = dataFile('accounts.db'), secret = loadSecret(), signup = process.env.SIGNUP !== 'off' } = {}) {
+  const db = new DatabaseSync(file);
+  // Another process, such as the tool for new passwords, may hold the file for a moment.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
   const options = {
     baseURL: BASE,
     basePath: '/auth',
     secret,
-    database: new DatabaseSync(file),
+    database: db,
     telemetry: { enabled: false },
     logger: { level: 'error' },
-    emailAndPassword: { enabled: true, disableSignUp: !signup, minPasswordLength: 6, maxPasswordLength: 128 },
+    emailAndPassword: { enabled: true, minPasswordLength: 6, maxPasswordLength: 128 },
     session: { expiresIn: YEAR, updateAge: 24 * 3600 },
     plugins: [username({
       minUsernameLength: 2,
@@ -55,17 +61,59 @@ export async function openAccounts({ file = dataFile('accounts.db'), secret = lo
   };
   const { runMigrations } = await getMigrations(options);
   await runMigrations();
-  return betterAuth(options);
+  const accounts = { auth: betterAuth(options), social: new Social(db, signup) };
+  if (!accounts.social.setting('admin')) {
+    await createAdmin(accounts);
+  }
+  return accounts;
+}
+
+async function createAdmin(accounts) {
+  const { auth, social } = accounts;
+  let name = 'admin';
+  for (let i = 2; social.find(name); i++) {
+    name = `admin${i}`;
+  }
+  const password = randomBytes(9).toString('base64url');
+  const response = await auth.handler(createRequest('signup', { name, password }, {}));
+  const user = social.find(name);
+  if (!response.ok || !user) {
+    throw new Error('Das Admin-Konto konnte nicht angelegt werden');
+  }
+  social.set('admin', user.id);
+  console.log(`
+  ==================================================
+   Admin-Konto angelegt (wird nur einmal angezeigt)
+   Name:     ${name}
+   Passwort: ${password}
+   Anmelden unter /konto und dort das Passwort ändern.
+  ==================================================
+`);
+}
+
+function createRequest(action, { name = '', password = '', next = '' }, { cookie = '', address = 'server' }) {
+  const body = {
+    // The library insists on an address. Nobody ever writes to this one.
+    signup: { email: `${randomUUID()}@spieleabend.invalid`, name, password, username: name, displayUsername: name },
+    signin: { username: name, password, rememberMe: true },
+    signout: {},
+    password: { currentPassword: password, newPassword: next, revokeOtherSessions: true },
+  }[action];
+  return new Request(`${BASE}/auth${ACTIONS[action]}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: BASE, cookie, 'x-player-address': address },
+    body: JSON.stringify(body),
+  });
 }
 
 /**
  * Finds out which account a request belongs to.
  *
- * @param {any} auth - Result of `openAccounts`.
+ * @param {{auth: any, social: Social}} accounts - Result of `openAccounts`.
  * @param {string | undefined} cookie - Cookie header of the request.
  * @returns {Promise<{id: string, name: string} | null>} The account, or `null` for guests and expired sessions.
  */
-export async function accountOf(auth, cookie) {
+export async function accountOf({ auth }, cookie) {
   if (!cookie) {
     return null;
   }
@@ -79,31 +127,37 @@ export async function accountOf(auth, cookie) {
 }
 
 /**
- * Creates an account, signs in or signs out.
+ * Creates an account, signs in, signs out or changes the password. While registration is closed, a new account
+ * needs an invitation.
  *
- * @param {any} auth - Result of `openAccounts`.
- * @param {string} action - `signup`, `signin` or `signout`.
- * @param {any} data - Decoded request body with `name` and `password`.
+ * @param {{auth: any, social: Social}} accounts - Result of `openAccounts`.
+ * @param {string} action - `signup`, `signin`, `signout` or `password`.
+ * @param {any} data - Decoded request body with `name` and `password`, for `signup` also `code`, for `password` also `next`.
  * @param {{cookie?: string, address: string, secure: boolean}} client - Cookie header, network address and whether the page uses HTTPS.
  * @returns {Promise<{status: number, code: string, cookies: string[]}>} HTTP status, error code (empty on success) and cookies to set.
  */
-export async function changeAccount(auth, action, data, { cookie = '', address, secure }) {
+export async function changeAccount({ auth, social }, action, data, { cookie = '', address, secure }) {
   if (!Object.hasOwn(ACTIONS, action)) {
     return { status: 404, code: 'UNKNOWN', cookies: [] };
   }
   const name = typeof data?.name === 'string' ? data.name.trim().replace(/\s+/g, ' ') : '';
   const password = typeof data?.password === 'string' ? data.password : '';
-  const body = {
-    // The library insists on an address. Nobody ever writes to this one.
-    signup: { email: `${randomUUID()}@spieleabend.invalid`, name, password, username: name, displayUsername: name },
-    signin: { username: name, password, rememberMe: true },
-    signout: {},
-  }[action];
-  const response = await auth.handler(new Request(`${BASE}/auth${ACTIONS[action]}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: BASE, cookie, 'x-player-address': address },
-    body: JSON.stringify(body),
-  }));
+  const next = typeof data?.next === 'string' ? data.next : '';
+  let invite = '';
+  if (action === 'signup' && !social.signupOpen()) {
+    invite = social.claimInvite(data?.code);
+    if (!invite) {
+      return { status: 403, code: 'INVITE_NEEDED', cookies: [] };
+    }
+  }
+  let response;
+  try {
+    response = await auth.handler(createRequest(action, { name, password, next }, { cookie, address }));
+  } finally {
+    if (invite) {
+      social.settleInvite(invite, response?.ok ? social.find(name)?.id ?? '' : '');
+    }
+  }
   let code = '';
   if (!response.ok) {
     try {
@@ -119,12 +173,12 @@ export async function changeAccount(auth, action, data, { cookie = '', address, 
 /**
  * Sets a new password and ends all sessions of the account. For the administrator, there is no e-mail to recover it.
  *
- * @param {any} auth - Result of `openAccounts`.
+ * @param {{auth: any, social: Social}} accounts - Result of `openAccounts`.
  * @param {string} name - Account name.
  * @param {string} password - New password.
  * @returns {Promise<boolean>} `false` if there is no such account.
  */
-export async function resetPassword(auth, name, password) {
+export async function resetPassword({ auth }, name, password) {
   const context = await auth.$context;
   const user = await context.adapter.findOne({ model: 'user', where: [{ field: 'username', value: name.toLowerCase() }] });
   if (!user) {
