@@ -47,7 +47,7 @@ ${styles}</style>
 <div id="tools">
   <a class="tool" href="/lobby" data-lobby>Lobby</a>
   <button class="tool" id="botButton" hidden></button>
-  <button class="tool" id="soundButton">Ton an</button>
+  <button class="tool" id="soundButton">🔊</button>
 </div>
 <script src="/social.js"></script>
 <script src="/rausschmiss.js"></script>

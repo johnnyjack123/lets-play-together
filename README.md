@@ -24,7 +24,9 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 
 **Admin:** Beim allerersten Start legt der Server das Konto `admin` an und schreibt das Passwort einmalig in die Ausgabe (im Container: `docker logs spieleabend`). Unter „Verwaltung“ kann der Admin die Registrierung öffnen und schließen, Einladungscodes für je ein Konto erzeugen, Passwörter neu setzen, Konten abmelden und löschen. Solange die Registrierung offen ist, kann sich jeder ein Konto anlegen, der die Adresse kennt.
 
-**Freunde und Lobbys:** Im Freundemenü sucht man Konten, schickt Anfragen und sieht, wer online ist oder spielt. Jeder hat eine eigene Lobby: Freunde einladen, Spiel wählen, starten, alle kommen mit. In eine Lobby kommen nur Freunde des Gastgebers, auf Wunsch nur mit Einladung.
+**Freunde und Lobbys:** Im Freundemenü sucht man Konten, schickt Anfragen und sieht, wer online ist oder spielt. Jeder hat eine eigene Lobby: Freunde einladen, Spiel wählen, starten, alle kommen mit. In eine Lobby kommen nur Freunde des Gastgebers, auf Wunsch nur mit Einladung. Jeder ist immer nur in einer Lobby: Wer eine andere betritt, verlässt die alte samt Spiel.
+
+**Chat:** Jede Lobby hat einen Chat, auch während der Spiele (💬 oder Taste C). Schnellnachrichten gehen mit einem Tipp oder den Tasten 1 bis 8 raus, Enter springt ins Textfeld. Nachrichten bleiben nur bis zum Neustart des Servers erhalten, neue Leute sehen nicht, was vorher geschrieben wurde.
 
 **Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
 

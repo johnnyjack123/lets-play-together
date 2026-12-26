@@ -195,7 +195,7 @@ Von oben nach unten:
 - Tippen setzt oder löscht, Ziehen malt weiter mit demselben Zustand. Mehrere Finger gehen.
 - Tasten 1 bis 9 und 0 spielen die ersten zehn Geräusche.
 - Bei „Bewegung reduzieren“ (`kit.calm`) entfällt das Farbflackern im Drop.
-- „Ton aus“ schaltet nur das eigene Gerät stumm. Empfohlen: PC an die Boxen, Handys stumm.
+- 🔇 schaltet nur das eigene Gerät stumm. 💬 (Taste C) öffnet den Chat der Lobby, er gehört nicht zum Spiel (`src/social-client.js`). Solange er offen ist, gehen die Tasten 1 bis 8 an den Chat. Empfohlen: PC an die Boxen, Handys stumm.
 
 ## 11. Häufige Erweiterungen
 
