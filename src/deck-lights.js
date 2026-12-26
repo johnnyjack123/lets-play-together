@@ -145,10 +145,11 @@ export function deckLights(follow, { SONGS, SECTIONS, SECTION, BAR }) {
  *
  * @param {any} kit - Shared browser toolkit.
  * @param {any} lights - Result of `deckLights`.
+ * @param {{allowed: () => boolean, open: () => void}} board - Menu of the lamps, for the host at the computer.
  * @param {() => any} look - Current input for `scene`, or `null` before the game has started.
- * @returns {{toggle: () => void, shown: () => boolean, draw: () => void, wled: {connect: () => void, disconnect: () => void, active: () => boolean, status: () => string}}} Controls.
+ * @returns {{shown: () => boolean, draw: () => void, onMessage: (message: any) => void, wled: {connect: () => void, disconnect: () => void, active: () => boolean, status: () => string}}} Controls.
  */
-export function createLightShow(kit, lights, look) {
+export function createLightShow(kit, lights, board, look) {
   const { element } = kit;
 
   /* ---------- This device as a lamp ---------- */
@@ -157,12 +158,22 @@ export function createLightShow(kit, lights, look) {
   lamp.id = 'lamp';
   lamp.hidden = true;
   const canvas = document.createElement('canvas');
+  const number = element('b', '');
+  number.className = 'big';
   const hint = element('p', '');
-  lamp.append(canvas, hint);
+  lamp.append(canvas, number, hint);
   document.body.append(lamp);
   const pen = canvas.getContext('2d');
   let lock = null;
   let shownAt = 0;
+  let numberAt = 0;
+  let sleepless = true;
+  /** Id that the server gave this lamp, 0 while there is no connection. */
+  let myLamp = 0;
+  let found = null;
+  /** What the lamp does now. It glides to new settings, because sudden changes would be flashes. */
+  const now = { still: 0, level: 1, color: [255, 176, 102], n: 1, at: 0 };
+  let wish = { mode: 0, color: '#ffb066', bright: 1, n: 1, find: 0 };
 
   const css = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
@@ -170,19 +181,45 @@ export function createLightShow(kit, lights, look) {
     if (lamp.hidden) {
       return;
     }
-    const input = look();
     const { clientWidth: w, clientHeight: h } = lamp;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    if (!input) {
-      return;
+    const time = performance.now();
+    wish = kit.info.lamps?.find(({ id }) => id === myLamp) ?? wish;
+    if (found !== wish.find) {
+      numberAt = found === null ? numberAt : time;
+      found = wish.find;
     }
+    const share = 1 - Math.exp(-Math.min(100, time - now.at) / 160);
+    now.at = time;
+    const goal = [1, 3, 5].map((i) => Number.parseInt(wish.color.slice(i, i + 2), 16));
+    // A steady light that is only fading in has no old color to come from.
+    now.color = now.still < 0.02 ? goal : now.color.map((value, i) => value + (goal[i] - value) * share);
+    now.still += ((wish.mode === 0 ? 0 : wish.mode === 1 ? 1 : now.still) - now.still) * share;
+    now.level += ((wish.mode === 2 ? 0 : wish.bright) - now.level) * share;
+    const input = now.still < 0.99 && now.level > 0.01 ? look() : null;
+    if (input) {
+      drawShow(input, w, h);
+    }
+    if (now.still > 0.01) {
+      pen.fillStyle = css(now.color, now.still);
+      pen.fillRect(0, 0, w, h);
+    }
+    pen.fillStyle = css([0, 0, 0], 1 - now.level);
+    pen.fillRect(0, 0, w, h);
+    number.hidden = time - numberAt > 4000;
+    number.textContent = myLamp ? wish.n : '…';
+    hint.hidden = time - shownAt > 7000;
+    hint.textContent = `${myLamp || time - shownAt < 1500 ? '' : 'Noch keine Verbindung. '}Achtung, blinkendes Licht! Der DJ stellt die Lampe am Rechner ein. Zweimal tippen beendet sie. ${sleepless
+      ? 'Stell die Helligkeit hoch!' : 'Schalte die automatische Displaysperre aus, dieser Browser kann das Display nicht selbst wach halten.'}`;
+  }
+
+  function drawShow(input, w, h) {
     const s = lights.scene(input);
     // Every device shows its own part of the show, so that light wanders from phone to phone.
-    const mine = kit.info.players.findIndex(({ id }) => id === kit.myId);
-    const shift = (mine * 0.618) % 1;
+    const shift = (wish.n * 0.618) % 1;
     const at = (u) => lights.shade(s, (u * 0.5 + shift) % 1);
     const back = pen.createLinearGradient(0, 0, w * 0.35, h);
     for (let i = 0; i <= 14; i++) {
@@ -225,54 +262,79 @@ export function createLightShow(kit, lights, look) {
       }
     }
     pen.restore();
-    hint.hidden = performance.now() - shownAt > 5000;
   }
 
   /** Keeps the screen on; the browser drops this whenever the page is hidden. */
   async function stayAwake() {
     try {
       lock = await navigator.wakeLock.request('screen');
-      hint.textContent = 'Achtung, blinkendes Licht! Zweimal tippen beendet die Lampe. Stell die Helligkeit hoch!';
+      sleepless = true;
     } catch {
-      hint.textContent = 'Achtung, blinkendes Licht! Zweimal tippen beendet die Lampe. Schalte die automatische Displaysperre aus, dieser Browser kann das Display nicht selbst wach halten.';
+      sleepless = false;
     }
-    if (lamp.hidden) {
-      release();
-    }
-  }
-  function release() {
-    lock?.release().catch(() => {});
-    lock = null;
   }
 
-  function toggle() {
-    lamp.hidden = !lamp.hidden;
-    if (lamp.hidden) {
-      release();
-      kit.audio.ctx?.resume();
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
+  /** Tells the server that this device is a lamp and no player. The key lets it find its settings again. */
+  function announce() {
+    let key = kit.store.get('localStorage', 'rs-lamp-key');
+    if (!key) {
+      key = Array.from(crypto.getRandomValues(new Uint8Array(12)), (value) => value.toString(16).padStart(2, '0')).join('');
+      kit.store.set('localStorage', 'rs-lamp-key', key);
+    }
+    kit.send({ t: 'lamp', key, name: kit.$('name').value });
+  }
+
+  function enter() {
+    if (!lamp.hidden) {
       return;
     }
-    shownAt = performance.now();
-    // Many phones playing the same song a little apart sound awful.
+    lamp.hidden = false;
+    shownAt = numberAt = performance.now();
+    // After an update of the server the page loads again and goes on as a lamp.
+    kit.store.set('sessionStorage', 'rs-lamp-on', location.pathname);
+    kit.stepBack();
+    announce();
+    // Many phones playing the same song a little apart sound awful, and lamps should not hum on the table.
     kit.audio.ctx?.suspend();
+    kit.vibrate = () => {};
     lamp.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     stayAwake();
+  }
+
+  function leave() {
+    kit.store.set('sessionStorage', 'rs-lamp-on', '');
+    lock?.release().catch(() => {});
+    location.reload();
+  }
+
+  function onMessage(message) {
+    if (message.t === 'hi') {
+      myLamp = 0;
+      if (!lamp.hidden) {
+        announce();
+      } else if (kit.store.get('sessionStorage', 'rs-lamp-on') === location.pathname) {
+        enter();
+      }
+    } else if (message.t === 'lamp') {
+      myLamp = message.id;
+    } else if (message.t === 'denied' && !lamp.hidden) {
+      // The start screen below explains why.
+      kit.store.set('sessionStorage', 'rs-lamp-on', '');
+      lamp.hidden = true;
+      lock?.release().catch(() => {});
+    }
   }
 
   let tappedAt = -1e9;
   lamp.addEventListener('pointerdown', (event) => {
     event.preventDefault();
-    const now = performance.now();
-    if (now - tappedAt < 450) {
-      toggle();
-      tappedAt = -1e9;
+    const time = performance.now();
+    if (time - tappedAt < 450) {
+      leave();
       return;
     }
-    tappedAt = now;
-    shownAt = now;
+    tappedAt = time;
+    shownAt = numberAt = time;
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !lamp.hidden) {
@@ -281,17 +343,27 @@ export function createLightShow(kit, lights, look) {
   });
   addEventListener('keydown', (event) => {
     if (event.code === 'Escape' && !lamp.hidden) {
-      toggle();
+      leave();
     }
   });
 
-  const opener = element('button', kit.touch ? '💡' : '💡 Lampe');
+  const start = element('button', '💡 Als Lampe');
+  start.type = 'button';
+  start.id = 'asLamp';
+  start.addEventListener('click', enter);
+  kit.$('joinForm').append(start);
+
+  const opener = element('button', kit.touch ? '💡' : '💡 Lampen');
   opener.className = 'tool';
   opener.id = 'lampButton';
-  opener.ariaLabel = opener.title = 'Dieses Gerät als Lampe benutzen';
+  opener.ariaLabel = opener.title = kit.touch ? 'Dieses Gerät als Lampe benutzen' : 'Lampen';
   opener.addEventListener('click', () => {
     opener.blur();
-    toggle();
+    if (board.allowed()) {
+      board.open();
+    } else {
+      enter();
+    }
   });
   kit.$('hud').append(opener);
 
@@ -355,5 +427,5 @@ export function createLightShow(kit, lights, look) {
     status: () => (lamps ? `Verbunden mit ${lamps.names}.` : wanted ? 'Suche das Hilfsprogramm auf diesem PC … Läuft es? Fragt der Browser nach dem lokalen Netzwerk, erlaube es.' : 'Nicht verbunden.'),
   };
 
-  return { toggle, shown: () => !lamp.hidden, draw, wled };
+  return { shown: () => !lamp.hidden, draw, onMessage, wled };
 }

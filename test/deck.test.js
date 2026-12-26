@@ -468,3 +468,53 @@ test('deck: echo and saw follow the loudest player and stop when they leave', ()
   game.removePlayer(id);
   assert.deepEqual(levels(), [0, 0]);
 });
+
+test('deck: lamps are no players, and only the host controls them', () => {
+  const game = new DeckGame();
+  const host = game.addPlayer('Chef', { host: true }).id;
+  const guest = game.addPlayer('Gast').id;
+  const [a, b] = [game.addLamp('key-a', 'Handy\u0000 eins'), game.addLamp('key-b', '')];
+  const lamps = () => game.info().lamps;
+  assert.equal(game.players.size, 2);
+  assert.deepEqual(lamps().map(({ n, name, mode }) => [n, name, mode]), [[1, 'Handy eins', 0], [2, 'Lampe', 0]]);
+  assert.ok(!JSON.stringify(game.info()).includes('key-a'), 'keys stay on the server');
+
+  game.receive(guest, { t: 'lamps', id: 0, mode: 1 });
+  assert.deepEqual(lamps().map(({ mode }) => mode), [0, 0], 'guests change nothing');
+  game.receive(host, { t: 'lamps', id: 0, mode: 1, color: '#00FF00', bright: 0.5 });
+  game.receive(host, { t: 'lamps', id: b, color: '#ff0000' });
+  game.receive(host, { t: 'lamps', id: b, find: true });
+  assert.deepEqual(lamps().map(({ mode, color, bright, find }) => [mode, color, bright, find]), [[1, '#00ff00', 0.5, 0], [1, '#ff0000', 0.5, 1]]);
+
+  const before = JSON.stringify(game.info());
+  for (const wrong of [{ id: 99, mode: 2 }, { mode: 2 }, { id: 0, mode: 3 }, { id: 0, mode: '1' }, { id: a, color: 'red' }, { id: a, color: '#00ff00;' }, { id: a, bright: '1' }, { id: a, bright: Number.NaN }]) {
+    game.receive(host, { t: 'lamps', ...wrong });
+  }
+  assert.equal(JSON.stringify(game.info()), before);
+  game.receive(host, { t: 'lamps', id: a, bright: -5 });
+  assert.equal(lamps()[0].bright, 0.05, 'never invisible by accident');
+
+  // A lost connection keeps number and look; new lamps take what is set for all.
+  game.removeLamp(b);
+  assert.equal(game.addLamp('key-c', 'Neu') > 0, true);
+  assert.deepEqual([lamps()[1].n, lamps()[1].color], [2, '#00ff00']);
+  game.addLamp('key-b', 'Zurück');
+  assert.deepEqual([lamps()[2].n, lamps()[2].color], [3, '#ff0000']);
+  for (let i = 0; i < 40; i++) {
+    game.addLamp({}, null);
+  }
+  assert.equal(lamps().length, 32);
+  assert.equal(game.addLamp('voll', 'x'), 0);
+  lamps().forEach(({ id }) => game.removeLamp(id));
+  game.removeLamp(0);
+  assert.equal(lamps().length, 0);
+});
+
+test('deck: drums can be played and recorded like the other instruments', () => {
+  const { game } = party();
+  const { id } = game.addPlayer('Trommel');
+  game.receive(id, { t: 'note', n: 0, k: 6, on: true });
+  game.receive(id, { t: 'note', n: 0, k: 7, on: true });
+  assert.deepEqual(game.snapshot().e.filter(([type]) => type === 'note').map(([, , n, k, on]) => [n, k, on]), [[0, 6, 1]]);
+  assert.deepEqual(new DeckGame({ loop: [[0, 9, 6, 1], [0, 1, 7, 1]] }).loop, [[0, 9, 6, 1]]);
+});

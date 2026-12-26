@@ -151,6 +151,10 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
       const hiss = bright(0.7);
       return (t) => (hiss() + metal(t) * 0.35) * exp(-t * 12) * min(1, (0.3 - t) * 30);
     }),
+    tom: () => drum(0.5, () => {
+      const body = sweep(230, 118, 16);
+      return (t) => tanh(body(t) * 1.8) * exp(-t * 7.5) * min(1, (0.5 - t) * 30) + (random() - 0.5) * exp(-t * 200) * 0.5;
+    }),
     hatChip: () => drum(0.04, () => (t) => (random() * 2 - 1) * exp(-t * 110)),
     conga: () => drum(0.24, () => {
       const body = sweep(420, 290, 40);
@@ -548,7 +552,7 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
   let playing = { root: 0, chord: [0, 'm'], beat: 0.12 };
   const pitchOf = (n) => SCALE[n % 5] + 12 * floor(n / 5);
 
-  /** Settings of the six instruments of the keyboard. The fourth one plays by itself in time as long as a key is held. */
+  /** Settings of the six melodic instruments of the keyboard. The fourth one plays by itself in time as long as a key is held. */
   const VOICES = [
     ['super', { volume: 1.1, cut: 3400, open: 1, attack: 0.006, release: 0.16 }, 0],
     ['marimba', { volume: 1.7 }, 12],
@@ -601,6 +605,14 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
     }
   }
 
+  /** Drum kit on the keys, in the order of the labels in the browser: sound, volume and speed. */
+  const DRUMS = 6;
+  const DRUM_KEYS = [['kick', 1.15, 1], ['snare', 0.95, 1], ['clap', 0.95, 1], ['hat', 0.75, 1], ['open', 0.65, 1], ['tom', 1, 0.8], ['tom', 0.95, 1.3], ['rim', 2.4, 1], ['conga', 0.95, 1], ['crash', 0.5, 1]];
+  const strike = (n, at) => {
+    const [name, volume, rate] = DRUM_KEYS[n % DRUM_KEYS.length];
+    hit(name, at, volume, live, null, rate);
+  };
+
   function wobble(voice, at) {
     const lfo = audio.createOscillator();
     lfo.frequency.value = 1 / (playing.beat * 3);
@@ -626,6 +638,11 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
 
   function press(key, n, k, at = audio.currentTime) {
     release(key, at);
+    if (k === DRUMS) {
+      // Drums ring out by themselves, however short the key is held.
+      strike(n, at);
+      return;
+    }
     if (k === 3) {
       held.set(key, { n, since: at, count: 0 });
       arpeggio(held.get(key), at);
@@ -655,6 +672,10 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
     for (const [s, n, k, length] of loop) {
       if (k === 3 && index >= s && index < s + length) {
         arpeggio({ n, count: index - s }, at);
+      } else if (k === DRUMS) {
+        if (s === index) {
+          strike(n, at);
+        }
       } else if (s === index && k !== 3) {
         const [name, options, shift] = VOICES[k];
         const voice = tone(name, playing.root + pitchOf(n) + shift, at, { ...options, target: live, length: beat * length * 0.95 });

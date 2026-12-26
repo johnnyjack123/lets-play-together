@@ -4,8 +4,9 @@ import { Tally } from './tally.js';
 
 const LOOP = BAR * 2;
 const NOTES = 20;
-const INSTRUMENTS = 6;
+const INSTRUMENTS = 7;
 const PADS = 4;
+const MAX_LAMPS = 32;
 /** Longest build-up in steps; then the drop comes by itself. */
 const RISE_LIMIT = BAR * 8;
 const FILES = 4;
@@ -96,19 +97,94 @@ export class DeckGame extends Roster {
     this.wishPause = 5;
     this.lastWish = -1;
     this.events = [];
+    /** Devices that only give light. They are no players. @type {Map<number, any>} */
+    this.lamps = new Map();
+    /** Look of new lamps: 0 light show, 1 steady light, 2 off. */
+    this.lampAll = { mode: 0, color: '#ffb066', bright: 1 };
+    /** Number and look of devices by their key, for when the connection breaks. */
+    this.knownLamps = new Map();
+    this.nextLamp = 1;
+  }
+
+  /**
+   * Adds a device that serves as a lamp.
+   *
+   * @param {unknown} key - Random text by which the device is recognized after a lost connection.
+   * @param {unknown} name - Display name.
+   * @returns {number} Id of the lamp, or 0 if there are too many.
+   */
+  addLamp(key, name) {
+    if (this.lamps.size >= MAX_LAMPS) {
+      return 0;
+    }
+    const known = typeof key === 'string' && key.length <= 60 ? this.knownLamps.get(key) : null;
+    const used = new Set([...this.lamps.values()].map(({ n }) => n));
+    let n = known && !used.has(known.n) ? known.n : 1;
+    while (used.has(n)) {
+      n++;
+    }
+    const clean = [...String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 14).join('') || 'Lampe';
+    const id = this.nextLamp++;
+    this.lamps.set(id, { id, n, name: clean, key: typeof key === 'string' ? key.slice(0, 60) : '', find: 0, ...(known?.look ?? this.lampAll) });
+    this.dirty = true;
+    return id;
+  }
+
+  /**
+   * Removes a lamp and remembers its settings for a while.
+   *
+   * @param {number} id - Id of the lamp; unknown ids are ignored.
+   */
+  removeLamp(id) {
+    const lamp = this.lamps.get(id);
+    if (!lamp) {
+      return;
+    }
+    this.lamps.delete(id);
+    this.dirty = true;
+    if (lamp.key) {
+      const { n, mode, color, bright } = lamp;
+      this.knownLamps.delete(lamp.key);
+      this.knownLamps.set(lamp.key, { n, look: { mode, color, bright } });
+      if (this.knownLamps.size > MAX_LAMPS * 2) {
+        this.knownLamps.delete(this.knownLamps.keys().next().value);
+      }
+    }
+  }
+
+  /** Changes one lamp, or all of them with the id 0. Only the host of the lobby may do that. */
+  receiveLamps(p, { id, mode, color, bright, find }) {
+    const lamp = this.lamps.get(id);
+    if (!p.host || (id !== 0 && !lamp)) {
+      return;
+    }
+    const change = {
+      ...([0, 1, 2].includes(mode) && { mode }),
+      ...(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) && { color: color.toLowerCase() }),
+      ...(Number.isFinite(bright) && { bright: Math.round(clamp(bright, 0.05, 1) * 100) / 100 }),
+    };
+    if (id === 0) {
+      Object.assign(this.lampAll, change);
+      this.lamps.forEach((each) => Object.assign(each, change));
+      this.knownLamps.forEach(({ look }) => Object.assign(look, change));
+    } else {
+      Object.assign(lamp, change);
+      lamp.find += find === true ? 1 : 0;
+    }
+    this.dirty = true;
   }
 
   /**
    * Adds a player.
    *
    * @param {string} name - Display name.
-   * @param {{token?: string}} [options] - Permanent token for the statistics.
+   * @param {{token?: string, host?: boolean}} [options] - Permanent token for the statistics, and whether the lobby belongs to this player.
    * @returns {any | null} The new player, or `null` if the roof is full.
    */
-  addPlayer(name, { token = '' } = {}) {
+  addPlayer(name, { token = '', host = false } = {}) {
     const p = this.createPlayer(name, { token });
     if (p) {
-      Object.assign(p, { budget: 20, tones: 0, playedAt: -1e9, echo: 0, saw: 0, held: new Map(), rec: null, act: '', actAt: -1e9 });
+      Object.assign(p, { host, budget: 20, tones: 0, playedAt: -1e9, echo: 0, saw: 0, held: new Map(), rec: null, act: '', actAt: -1e9 });
       p.tally = this.tally.enter(token || `gast:${p.name}`, p.name);
     }
     return p;
@@ -351,6 +427,8 @@ export class DeckGame extends Roster {
     } else if (t === 'tempo' && Number.isFinite(message.bpm)) {
       this.setTempo(message.bpm);
       this.did(p, '⏱️');
+    } else if (t === 'lamps') {
+      this.receiveLamps(p, message);
     } else if (t === 'pace' && (message.n === 1 || message.n === 2)) {
       this.pace = message.n;
       this.did(p, '🎼');
@@ -621,7 +699,8 @@ export class DeckGame extends Roster {
     return {
       t: 'info', bots: false, bpm: this.bpm, origin: this.origin, decks: this.decks.map(deck), crate: this.crate, loop: this.loop, lead: this.lead, pace: this.pace,
       rise: this.rise, drop: this.drop && { at: this.drop.at, power: this.drop.power },
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, rec: p.rec })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, rec: p.rec, host: p.host })),
+      lamps: [...this.lamps.values()].map(({ key, ...lamp }) => lamp), lampAll: this.lampAll,
     };
   }
 

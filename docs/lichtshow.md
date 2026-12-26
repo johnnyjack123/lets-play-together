@@ -6,11 +6,15 @@ Alle Lampen rechnen aus derselben Uhr wie die Musik und laufen deshalb im Takt: 
 
 ## Handy als Lampe
 
-1. Mit dem Handy der Lobby beitreten, PLATTENBAU öffnen, „Ans Pult“, dann **💡**.
+1. Mit dem Handy die Lobby und PLATTENBAU öffnen, auf dem Startbild **💡 Als Lampe** antippen. Es darf dasselbe Konto wie am PC sein: Lampen zählen nicht als Mitspieler. Wer schon mitspielt, tippt auf 💡 und wird vom Mitspieler zur Lampe.
 2. Helligkeit hochstellen und das Handy hinlegen oder aufhängen. Der Ton dieses Handys ist solange aus.
 3. Zweimal tippen beendet die Lampe.
 
 Mehrere Handys zeigen verschiedene Teile der Show. iPhones können Webseiten nicht im Vollbild zeigen, dort bleibt die Leiste des Browsers sichtbar. Wach bleibt das Display nur über HTTPS, sonst die automatische Displaysperre ausschalten.
+
+## Lampen steuern
+
+Das geht nur am PC und nur für den Gastgeber der Lobby: **💡 Lampen** oben rechts. Für alle zusammen oder jede einzeln gibt es Lichtshow, Dauerlicht (feste Farbe, reagiert auf nichts) und Aus, dazu Farbe und Helligkeit. „👋 Welche?“ zeigt die Nummer groß auf dem Gerät. Neue Lampen übernehmen die Einstellung von „Alle Lampen“, und nach einer kurzen Unterbrechung behält jede ihre eigene. WLED-Lampen zeigen immer die Lichtshow.
 
 ## WLED
 
