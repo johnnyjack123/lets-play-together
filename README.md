@@ -35,6 +35,8 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 
 **Songs im PLATTENBAU:** Die zehn eingebauten Songs berechnet der Browser selbst (`src/deck-songs.js`), es gibt dafür keine Audiodateien und keine fremden Rechte. Alles passt sich in Tempo und Tonart an. In der Plattenkiste kann man eigene Dateien bis 25 MB laden: Tempo, Takt und Tonart werden erkannt, die Datei bleibt nur im Arbeitsspeicher, geht nur an Leute im selben Raum und verschwindet mit ihm. Freie Musik gibt es zum Beispiel bei Pixabay Music, Free Music Archive, ccMixter und Incompetech, die Lizenz steht jeweils beim Song. Ein Reverse Proxy muss so große Uploads erlauben (nginx: `client_max_body_size 25m`).
 
+**Streamdeck und eigene Regler im PLATTENBAU:** Chrome und Edge am PC sprechen ein Streamdeck mit 15 Tasten und einen Arduino im deej-Format direkt an, wenn das Spiel über HTTPS läuft. Einrichten im Spiel unter „🎛 Controller“, Anleitung und Fehlersuche in [docs/controller.md](docs/controller.md).
+
 **Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE, PLATTENBAU und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
 
 **Spielstände:** liegen im Ordner `save`: `spielstand-….json` je Spielstand, `keller.json` mit Gold und Upgrades, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
