@@ -1,6 +1,9 @@
 /** Steps (sixteenth notes) of one bar. */
 export const BAR = 16;
 
+/** Slowest and fastest tempo in beats per minute. */
+export const TEMPO = [84, 152];
+
 /** Steps of one section of a song. */
 export const SECTION = BAR * 8;
 

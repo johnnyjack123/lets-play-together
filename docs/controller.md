@@ -13,11 +13,11 @@ Das Spiel spricht beide Geräte direkt über USB an. deej und die Elgato-Softwar
 2. **Arduino verbinden** und in der Liste den Arduino wählen, oft „Arduino Leonardo“, „Pro Micro“ oder „USB Serial Port“. Die Balken müssen sich beim Drehen bewegen.
 3. **Streamdeck verbinden** und das Streamdeck wählen.
 
-Ab dem zweiten Mal verbindet sich beides von selbst. Belegung und Drehrichtung (⇄) merkt sich der Browser.
+Ab dem zweiten Mal verbindet sich beides von selbst. Belegung, Empfindlichkeit und Drehrichtung (⇄) merkt sich der Browser.
 
 ## Regler
 
-Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
+Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Weitere Aufgabe: Tempo, von 84 bis 152 BPM. Eine neue Platte oder der Tempo-Knopf ändert das Tempo trotzdem, bis wieder am Poti gedreht wird. Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
 
 ## Streamdeck
 
@@ -52,5 +52,6 @@ Der Sketch liegt in [`tools/arduino/plattenbau-regler`](../tools/arduino/platten
 | Er taucht nur für etwa 8 Sekunden auf | Nur der Bootloader läuft. Sketch neu aufspielen: RST zweimal kurz mit GND verbinden, in dieser Zeit den Port wählen und hochladen. |
 | „Anschluss ist belegt“ | deej, Arduino IDE oder ein anderes Programm benutzt ihn. |
 | „schickt nichts“ oder „nicht im deej-Format“ | Auf dem Arduino ist ein anderer Sketch. |
-| Balken zappeln oder bewegen sich ohne Drehen | Offener Pin oder fehlende Masse. A4 und A5 gibt es am Pro Micro nicht als Anschluss. |
+| Ein Regler löst ohne Drehen etwas aus (Balken wird gelb) | Rauschen. Das Spiel lernt es je Regler und ignoriert es, bei starkem Rauschen hilft die Einstellung „ruhig“ oder „sehr ruhig“. Der Sketch oben mittelt acht Messungen und rauscht weniger als der von deej. |
+| Balken springen wild hin und her | Offener Pin oder fehlende Masse. A4 und A5 gibt es am Pro Micro nicht als Anschluss. |
 | deej selbst tut nichts | In der `config.yaml` steht unter `com_port` ab Werk COM4. Dort gehört der Port aus dem Geräte-Manager hin. |

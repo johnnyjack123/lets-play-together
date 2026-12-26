@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { bandTools } from '../src/band-tools.js';
+import { deckHarmony } from '../src/deck-chords.js';
 import { listenTo } from '../src/deck-ears.js';
 import { gearTools } from '../src/deck-gear.js';
 import { DeckGame } from '../src/deck-game.js';
@@ -231,14 +233,6 @@ test('deck: knobs of an Arduino in the format of deej', () => {
   assert.deepEqual(read('5|6\r'), []);
   assert.deepEqual(read('\n7|8|9\n'), ['4|5|6', '7|8|9']);
 
-  const knob = gear.knob();
-  assert.equal(knob(500), null, 'plugging in changes nothing');
-  for (const noise of [501, 498, 503, 497, 505]) {
-    assert.equal(knob(noise), null);
-  }
-  assert.ok(Math.abs(knob(700) - 0.688) < 0.01);
-  assert.equal(knob(1015), 1);
-  assert.equal(knob(4), 0);
   assert.deepEqual([0, 0.52, 1].map((value) => Math.round(gear.centered(value) * 1000) / 1000), [-1, 0, 1]);
 });
 
@@ -266,7 +260,92 @@ test('deck: Stream Deck pictures, keys and settings', () => {
     assert.deepEqual(gear.readSettings(broken, known), plain);
   }
   const own = structuredClone(plain);
-  own.pots[0] = { role: 'cross', flip: true };
+  own.pots[0] = { role: 'cross', flip: true, calm: 'calm' };
   own.pages[0][0] = 'none';
   assert.deepEqual(gear.readSettings(JSON.stringify(own), known), own);
+});
+
+test('deck: noisy knobs stay calm and still follow the hand', () => {
+  const gear = gearTools();
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const clamp = (value) => Math.min(1023, Math.max(0, Math.round(value)));
+  /** Reading with trembling, hum and single outliers. */
+  const noisy = (value, amount, n) => clamp(value + (random() + random() - 1) * amount + Math.sin(n * 1.7) * amount * 0.4 + (n % 97 === 50 ? (random() - 0.5) * 400 : 0));
+  for (const floor of [8, 20]) {
+    for (const [amount, calm] of [[0, 'normal'], [4, 'normal'], [12, 'normal'], [25, 'calm']]) {
+      const label = `noise ${amount}, floor ${floor}`;
+      const read = gear.knob(floor, gear.CALM[calm][1]);
+      let n = 0;
+      const feed = (value) => read(noisy(value, amount, n++));
+      let idle = 0;
+      for (let i = 0; i < 6000; i++) {
+        idle += feed(500) ? 1 : 0;
+      }
+      assert.equal(idle, 0, `${label}: quiet at rest`);
+      let last = null;
+      const turn = (from, to, count) => {
+        let sum = 0;
+        for (let i = 1; i <= count; i++) {
+          const result = feed(from + ((to - from) * i) / count);
+          sum += result?.move ?? 0;
+          last = result ?? last;
+        }
+        return sum;
+      };
+      // A calm setting needs a longer way before it reacts.
+      const share = calm === 'normal' ? 1 : 0.4;
+      assert.ok(turn(500, 900, 25) > 0.25 * share, `${label}: turning up counts`);
+      assert.ok(turn(900, 300, 25) < -0.4 * share, `${label}: and back`);
+      turn(300, 1023, 30);
+      turn(1023, 1023, 30);
+      assert.equal(last.value, 1, `${label}: reaches the upper end`);
+      turn(1023, 0, 30);
+      turn(0, 0, 30);
+      assert.equal(last.value, 0, `${label}: reaches the lower end`);
+      // Scratching for a long time must not count as noise.
+      let strokes = 0;
+      for (let i = 0; i < 60; i++) {
+        strokes += Math.abs(turn(400, 650, 12)) + Math.abs(turn(650, 400, 12));
+      }
+      assert.ok(strokes > 60 * 0.2 * share, `${label}: ${strokes}`);
+    }
+  }
+});
+
+test('deck: chords follow the leading record, and the tempo can be set directly', () => {
+  const { game } = party();
+  const { id } = game.addPlayer('A');
+  for (const [bpm, result] of [[120, 120], [99.6, 100], [1000, 152], [-5, 84]]) {
+    game.receive(id, { t: 'tempo', bpm });
+    assert.equal(game.bpm, result);
+  }
+  for (const bpm of [NaN, Infinity, '120', null, {}]) {
+    game.receive(id, { t: 'tempo', bpm });
+    assert.equal(game.bpm, 84);
+  }
+  const tools = bandTools();
+  const { harmony, chordOf } = deckHarmony({ SONGS, BAR });
+  const deck = (song, on, more = {}) => ({ song, on, start: 0, next: null, roll: null, ...more });
+  const state = { lead: 0, bpm: 120, crate: [{ id: 50, bpm: 120, root: 3 }], decks: [deck(0, true), deck(5, true)] };
+  const nameAt = (step) => {
+    const { root, chord } = harmony(state, step);
+    return tools.chordName(chordOf(root, chord), 0);
+  };
+  // Balkonien is in A minor: F, G, Am, Am.
+  assert.deepEqual([0, 15, 16, 32, 48, 64, -16].map(nameAt), ['F', 'F', 'G', 'Am', 'Am', 'F', 'Am']);
+  state.lead = 1;
+  assert.deepEqual([0, 16, 32, 48].map(nameAt), ['F#m', 'D', 'A', 'E']);
+  // A record that comes in at the next bar already counts there, one that has stopped does not.
+  state.decks[1].next = { song: 0, on: true, start: 16, at: 16 };
+  assert.deepEqual([15, 16, 32].map(nameAt), ['F#m', 'F', 'G']);
+  state.decks[1] = deck(5, false);
+  assert.equal(harmony(state, 0).deck, 0);
+  state.decks[0] = deck(50, true);
+  assert.deepEqual([nameAt(0), harmony(state, 0).bar], ['Cm', -1]);
+  state.decks[0].on = false;
+  assert.equal(harmony(state, 0).deck, -1);
 });

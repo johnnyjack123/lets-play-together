@@ -73,13 +73,27 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #crate .tune { display: flex; gap: 6px; } #crate .tune button { width: auto; flex: 1; min-height: 34px; font-size: 13px; justify-content: center; margin-top: 4px; }
 #crate p { font-size: 13px; margin: 10px 0 0; } #crate .own { background: #c86bff; color: #1d0733; font-weight: 700; }
 #statsButton { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 58px; }
+#chordButton { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 150px; } #chordButton[aria-pressed=true] { background: #c86bff; color: #1d0733; }
+#chordBox { position: fixed; z-index: 5; right: 172px; bottom: calc(var(--chat-bottom) + 6px); width: 430px; max-height: calc(100vh - var(--chat-bottom) - 14px); max-height: calc(100dvh - var(--chat-bottom) - 14px); overflow-y: auto; scrollbar-color: #5a43a8 transparent; touch-action: pan-y; box-sizing: border-box; background: var(--card); border: 2px solid #c86bff; border-radius: 16px; padding: 8px 10px; display: grid; gap: 6px; }
+#chordBox [hidden], #chordBox[hidden] { display: none; }
+.chordHead { display: flex; gap: 8px; align-items: center; font-size: 13px; } .chordHead b { flex: 1; min-width: 0; } #chordBox button { background: #38277a; color: #fff; border-radius: 10px; min-height: 32px; font-size: 13px; padding: 0 9px; } #chordBox [aria-pressed=true] { background: #c86bff; color: #1d0733; font-weight: 700; }
+.chordRow { display: grid; grid-template-columns: 22px repeat(4, minmax(0, 1fr)); gap: 6px; align-items: center; } .chordTile { font-size: 20px; text-align: center; padding: 5px 0 8px; background: #2c1f5c; border-radius: 10px; }
+.chordRow figure { margin: 0; padding: 3px 0 7px; text-align: center; background: #1d1445; border-radius: 10px; } .chordRow :is(figure, b) { position: relative; overflow: hidden; } .chordRow .now { background: #5d4fc0; }
+.chordRow .now::after { content: ''; position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #ff3d8b; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; }
+.chordRow svg { display: block; width: 100%; height: clamp(62px, 10vh, var(--grip, 92px)); color: #a79fd6; } .chordRow text { font: 700 9px Bahnschrift, sans-serif; fill: #fff; text-anchor: middle; } .chordRow .dot { fill: #ffd84a; } .chordRow .open { fill: none; stroke: #fff; } .chordRow small { font: 700 12px/1 Consolas, monospace; letter-spacing: 1px; }
+.chordBeat { position: sticky; bottom: -8px; z-index: 1; background: #180e38; display: grid; grid-template-columns: 48px minmax(0, 1fr) 56px; align-items: center; padding: 3px 0; } .chordBeat > b { font-size: 18px; } .chordBeat > span { text-align: right; font-size: 15px; white-space: nowrap; }
+.chordBeat div { position: relative; overflow: hidden; display: flex; height: 24px; border-radius: 8px; background: #38277a; } .chordBeat i { position: absolute; inset: 0; background: #ff3d8b; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; }
+.chordBeat div span { position: relative; flex: 1; display: grid; place-items: center; font-size: 13px; font-weight: 700; opacity: .55; } .chordBeat div span + span { border-left: 2px solid #180e38; } .chordBeat .on { opacity: 1; font-size: 16px; }
+.chordChips { display: flex; gap: 6px; } .chordChips button { flex: 1 1 auto; }
+@media (max-width: 899px) { #chordButton { top: 104px; } #chordBox { left: 8px; right: 8px; width: auto; z-index: 12; } }
+@media (max-width: 899px) and (max-height: 519px) { #chordButton { top: 58px; right: calc(max(12px, env(safe-area-inset-right)) + 58px); } #chordBox { left: auto; width: 400px; bottom: 8px; max-height: calc(100dvh - 16px); } }
 #gearButton { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 104px; }
 #gear { z-index: 20; } #gear .panel { text-align: left; max-height: 92vh; overflow: auto; background: #170d38; border: 2px solid #c86bff; border-radius: 20px; padding: 16px; width: min(660px, 94vw); touch-action: pan-y; scrollbar-color: #5a43a8 transparent; }
 #gear h3 { margin: 16px 0 8px; font-size: 16px; color: #d9b8ff; } #gear p { font-size: 14px; line-height: 1.4; margin: 8px 0; } #gear .warn { background: #ffcf3a; color: #2b1a00; border-radius: 12px; padding: 10px 12px; }
 #gear button, #gear select { min-height: 40px; border-radius: 11px; background: #38277a; color: #fff; font: inherit; font-size: 14px; padding: 0 12px; border: 0; } #gear button:disabled { opacity: .4; }
 #gear .main { background: #c86bff; color: #1d0733; font-weight: 700; } #gear > .panel > .main { width: 100%; margin-top: 14px; } #gear a { color: #d9b8ff; font-size: 14px; }
 .pot { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; } .pot select { flex: 1 1 200px; min-width: 0; } .pot b { font-size: 14px; min-width: 14px; white-space: nowrap; } #gear .pot [aria-pressed=true] { background: #ffcf3a; color: #2b1a00; }
-.potBar { flex: 1 1 120px; height: 16px; border-radius: 8px; background: #0c0722; overflow: hidden; } .potBar i { display: block; height: 100%; background: #c86bff; transform-origin: 0 50%; }
+.potBar { flex: 1 1 120px; height: 16px; border-radius: 8px; background: #0c0722; overflow: hidden; } .potBar i { display: block; height: 100%; background: #c86bff; transform-origin: 0 50%; } .potBar .acts { background: #ffcf3a; } #gear .calm { flex: 0 0 104px; }
 .deckKeys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; background: #0c0722; border-radius: 16px; padding: 10px; margin-bottom: 8px; }
 #gear .deckKeys button { height: 54px; padding: 0 3px; font-size: 13px; background: #241a55; box-shadow: inset 0 -4px 0 var(--c); } #gear .deckKeys [aria-pressed=true] { outline: 3px solid #fff; }
 #feed div:nth-last-child(n+3) { display: none; }

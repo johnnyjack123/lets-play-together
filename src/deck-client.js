@@ -8,9 +8,10 @@
  * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number}} listenTo - Finds tempo and key of a file.
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs.
  */
-export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear) {
+export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips) {
   const TAU = Math.PI * 2;
-  const { SONGS, SECTIONS, BAR, SECTION } = recipes;
+  const { SONGS, SECTIONS, BAR, SECTION, TEMPO } = recipes;
+  const follow = deckHarmony(recipes);
   const TOTAL = SECTION * SECTIONS.length;
   const DECK_COLORS = ['#ff9b3a', '#39e0c8'];
   const STEMS = [[1, 'Beat'], [2, 'Bass'], [4, 'Akkorde'], [8, 'Melodie']];
@@ -94,7 +95,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       return false;
     }
     if (!mixer) {
-      mixer = createMixer(audio, master, recipes);
+      mixer = createMixer(audio, master, { ...recipes, follow });
       mixer.warm();
     }
     return true;
@@ -549,6 +550,8 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   });
   pressed(tabs[0], true);
 
+  const chords = createChords(kit, tools, bandGrips(tools), follow, recipes);
+
   /* ---------- Arduino and Stream Deck ---------- */
 
   {
@@ -565,6 +568,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       wipe: { icon: '🗑', label: 'Löschen', name: 'Eigene Aufnahme löschen', color: '#b79bff', start: () => kit.send({ t: 'wipe' }), on: () => false },
       voice: { icon: '🎹', label: 'Instrument', name: 'Nächstes Instrument', color: '#ff7ad9', start: () => chooseVoice(voice + 1), text: () => VOICES[voice].split(' ')[1] },
       slower: { icon: '🐢', label: 'Tempo −', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: -1 }) },
+      chords: { icon: '🎼', label: 'Akkorde', name: 'Akkorde anzeigen', color: '#c86bff', start: chords.toggle, on: chords.shown },
       faster: { icon: '🐇', label: 'Tempo +', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: 1 }) },
     };
     for (const d of [0, 1]) {
@@ -581,14 +585,22 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
         actions[`stem${d}-${bit}`] = { icon: ['🥁', '🎸', '🎼', '🎺'][i], label: `${letter} ${label}`, color, start: () => toggleStem(d, bit), on: () => (desk.stems[d] & bit) !== 0 };
       });
     }
+    let asked = 0;
     createGear(kit, gear, {
       actions,
       ready: () => Boolean(kit.myId && kit.info.decks),
       lead: () => kit.info.lead ?? 0,
       turn,
+      tempo(value) {
+        const bpm = Math.round(TEMPO[0] + value * (TEMPO[1] - TEMPO[0]));
+        if (bpm !== asked) {
+          asked = bpm;
+          unsent.set('tempo', { t: 'tempo', bpm });
+        }
+      },
       scratch(d, move) {
         spin[d] += move * 7;
-        scratch(d, Math.max(-1, Math.min(1, move * 6)));
+        scratch(d, Math.max(-1, Math.min(1, move * 4.5)));
       },
     });
   }
@@ -885,7 +897,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
           waveCtx.fillStyle = step % 16 === 0 ? '#ffffff55' : '#ffffff1c';
           waveCtx.fillRect(x, d ? middle : 0, scale, middle);
         }
-        const place = mixer ? mixer.songStep(plan, step) : step - plan.start;
+        const place = follow.songStep(plan, step);
         const own = SONGS[plan.song] ? null : songOf(plan.song);
         waveCtx.globalAlpha = plan.on ? 0.3 + 0.7 * loudness : 0.16;
         if (own) {
@@ -1316,6 +1328,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     if (kit.myId) {
       moveByKeys(dt);
       renderRecording(now);
+      chords.draw(now);
       drawWaves(now);
       drawDisc(0, now);
       drawDisc(1, now);

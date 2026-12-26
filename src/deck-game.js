@@ -1,4 +1,4 @@
-import { BAR, SECTION, SECTIONS, SONGS } from './deck-songs.js';
+import { BAR, SECTION, SECTIONS, SONGS, TEMPO } from './deck-songs.js';
 import { Roster } from './roster.js';
 import { Tally } from './tally.js';
 
@@ -187,7 +187,7 @@ export class DeckGame extends Roster {
   /** Changes the tempo without a jump in the music. */
   setTempo(bpm) {
     this.origin = { at: this.clock(), step: this.position() };
-    this.bpm = clamp(Math.round(bpm), 84, 152);
+    this.bpm = clamp(Math.round(bpm), ...TEMPO);
     this.dirty = true;
   }
 
@@ -342,6 +342,8 @@ export class DeckGame extends Roster {
       this.did(p, '🗻');
     } else if (t === 'tempo' && (message.v === 1 || message.v === -1)) {
       this.setTempo(this.bpm + message.v);
+    } else if (t === 'tempo' && Number.isFinite(message.bpm)) {
+      this.setTempo(message.bpm);
       this.did(p, '⏱️');
     } else if (t === 'rec') {
       p.rec = p.rec ? null : { from: this.nextBar(), to: this.nextBar() + LOOP };

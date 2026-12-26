@@ -37,6 +37,8 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 
 **Streamdeck und eigene Regler im PLATTENBAU:** Chrome und Edge am PC sprechen ein Streamdeck mit 15 Tasten und einen Arduino im deej-Format direkt an, wenn das Spiel über HTTPS läuft. Einrichten im Spiel unter „🎛 Controller“, Anleitung und Fehlersuche in [docs/controller.md](docs/controller.md).
 
+**Mitspielen im PLATTENBAU:** „🎼 Akkorde“ zeigt die Akkorde der laufenden Platte im Takt, auf Wunsch mit Griffen für Ukulele, Bariton-Ukulele und Gitarre. Bei eigenen Dateien ist nur die Tonart bekannt.
+
 **Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE, PLATTENBAU und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
 
 **Spielstände:** liegen im Ordner `save`: `spielstand-….json` je Spielstand, `keller.json` mit Gold und Upgrades, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.

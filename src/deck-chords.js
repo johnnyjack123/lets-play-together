@@ -1,0 +1,197 @@
+/**
+ * Which chord the DJ game plays at a step. The mixer and the chord display share it, so they always agree.
+ * The server sends this function as source text, so it must not use anything from this module's scope.
+ *
+ * @param {{SONGS: any[], BAR: number}} recipes - Built-in songs and steps per bar.
+ * @returns {any} Pure functions.
+ */
+export function deckHarmony({ SONGS, BAR }) {
+  function songStep(deck, step) {
+    const from = deck.roll && step >= deck.roll.at ? deck.roll.at : null;
+    if (from === null) {
+      return step - deck.start;
+    }
+    // The longer the button is held, the shorter the loop.
+    const since = step - from;
+    const length = since < BAR ? 4 : since < BAR * 2 ? 2 : 1;
+    return from + (since % length) - deck.start;
+  }
+
+  /** What a deck does at a step, including the change that is planned for the next bar. */
+  const planned = (deck, step) => (deck.next && step >= deck.next.at ? { ...deck.next, roll: null } : deck);
+
+  /**
+   * Key and chord that everything follows, taken from the leading deck. `deck` is the deck they come from (-1 for none),
+   * `bar` the place in the four chords of the song (-1 if only the key is known).
+   */
+  function harmony(state, step) {
+    for (const d of [state.lead, 1 - state.lead]) {
+      const deck = planned(state.decks[d], step);
+      if (deck.on) {
+        const song = SONGS[deck.song];
+        if (song) {
+          const bar = ((Math.floor(songStep(deck, step) / BAR) % 4) + 4) % 4;
+          return { root: song.root, chord: song.chords[bar], deck: d, bar };
+        }
+        const own = state.crate.find(({ id }) => id === deck.song);
+        if (own) {
+          // Changing the tempo of a file changes its key as well.
+          const root = own.root + 12 * Math.log2(state.bpm / own.bpm);
+          return { root: root > 6 ? root - 12 : root, chord: [0, 'm'], deck: d, bar: -1 };
+        }
+      }
+    }
+    return { root: SONGS[0].root, chord: [0, 'm'], deck: -1, bar: -1 };
+  }
+
+  /** A chord as the music theory of KRACHKAPELLE knows it: root in semitones above C and kind (0 major, 1 minor). */
+  const chordOf = (root, [offset, quality]) => ({ d: (((Math.round(root) + offset + 9) % 12) + 12) % 12, q: quality === 'M' ? 0 : 1 });
+
+  return { songStep, planned, harmony, chordOf };
+}
+
+/**
+ * Display of the chords of the running record, with grips for real instruments and a bar that counts the beats.
+ * The server sends this function as source text, so it must not use anything from this module's scope.
+ *
+ * @param {any} kit - Shared browser toolkit.
+ * @param {any} tools - Result of `bandTools`.
+ * @param {any} grips - Result of `bandGrips`.
+ * @param {any} follow - Result of `deckHarmony`.
+ * @param {{SONGS: any[], BAR: number}} recipes - Built-in songs and steps per bar.
+ * @returns {{draw: (now: number) => void, toggle: () => void, shown: () => boolean}} Controls of the display.
+ */
+export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
+  const { element, store } = kit;
+  const { INSTRUMENTS, gripOf, gripText, gripPicture } = grips;
+  const [state, ...saved] = (store.get('localStorage', 'rs-deck-chords') || 'off ukulele').split(' ');
+  let open = state === 'on';
+  const wanted = new Set(saved.filter((name) => Object.hasOwn(INSTRUMENTS, name)));
+  const mod = (value, size) => ((value % size) + size) % size;
+  const text = (node, value) => {
+    if (node.textContent !== value) {
+      node.textContent = value;
+    }
+  };
+  const add = (parent, tag, content = '', className = '') => {
+    const node = element(tag, content);
+    node.className = className;
+    parent.append(node);
+    return node;
+  };
+
+  const box = document.createElement('section');
+  box.id = 'chordBox';
+  const head = add(box, 'div', '', 'chordHead');
+  const title = add(head, 'b');
+  const close = add(head, 'button', '✕');
+  close.ariaLabel = 'Akkorde ausblenden';
+  const names = add(box, 'div', '', 'chordRow');
+  add(names, 'span');
+  const tiles = [0, 1, 2, 3].map(() => add(names, 'b', '', 'chordTile'));
+  const rows = Object.entries(INSTRUMENTS).map(([name, [icon, label]]) => {
+    const row = add(box, 'div', '', 'chordRow');
+    add(row, 'span', icon).title = label;
+    const cells = [0, 1, 2, 3].map(() => {
+      const cell = add(row, 'figure');
+      add(cell, 'div');
+      add(cell, 'small');
+      return cell;
+    });
+    return { name, row, cells };
+  });
+  const beat = add(box, 'div', '', 'chordBeat');
+  const current = add(beat, 'b');
+  const track = add(beat, 'div');
+  const fill = add(track, 'i');
+  const beats = [1, 2, 3, 4].map((n) => add(track, 'span', String(n)));
+  const coming = add(beat, 'span');
+  const chips = add(box, 'div', '', 'chordChips');
+  const buttons = Object.entries(INSTRUMENTS).map(([name, [icon, label]]) => {
+    const node = add(chips, 'button', `${icon} ${label}`);
+    node.addEventListener('click', () => {
+      if (!wanted.delete(name)) {
+        wanted.add(name);
+      }
+      node.blur();
+      update();
+    });
+    return [name, node];
+  });
+  kit.$('game').append(box);
+
+  const opener = element('button', kit.touch ? '🎼' : '🎼 Akkorde');
+  opener.className = 'tool';
+  opener.id = 'chordButton';
+  opener.ariaLabel = 'Akkorde anzeigen';
+  kit.$('hud').append(opener);
+
+  let drawn = '';
+  function update() {
+    box.hidden = !open;
+    opener.setAttribute('aria-pressed', open);
+    buttons.forEach(([name, node]) => node.setAttribute('aria-pressed', wanted.has(name)));
+    rows.forEach(({ name, row }) => {
+      row.hidden = !wanted.has(name);
+    });
+    box.style.setProperty('--grip', `${[0, 92, 78, 62][wanted.size]}px`);
+    drawn = '';
+    store.set('localStorage', 'rs-deck-chords', [open ? 'on' : 'off', ...wanted].join(' '));
+  }
+  function toggle() {
+    open = !open;
+    update();
+  }
+  for (const node of [opener, close]) {
+    node.addEventListener('click', () => {
+      toggle();
+      node.blur();
+    });
+  }
+  update();
+
+  /** Shows what sounds at this moment. */
+  function draw(now) {
+    if (!open) {
+      return;
+    }
+    const step = Math.floor(now);
+    const { info } = kit;
+    const here = follow.harmony(info, step);
+    const deck = here.deck < 0 ? null : follow.planned(info.decks[here.deck], step);
+    const song = deck && SONGS[deck.song];
+    const list = song ? song.chords.map((chord) => follow.chordOf(here.root, chord)) : deck ? [follow.chordOf(here.root, here.chord)] : [];
+    const key = JSON.stringify([here.deck, deck?.song, list]);
+    if (key !== drawn) {
+      drawn = key;
+      const own = deck && !song ? info.crate.find(({ id }) => id === deck.song) : null;
+      text(title, song ? `Deck ${'AB'[here.deck]}: ${song.name}` : own ? `Deck ${'AB'[here.deck]}: eigene Datei, nur die Tonart ist bekannt` : 'Gerade läuft keine Platte');
+      tiles.forEach((tile, i) => {
+        tile.hidden = !list[i];
+        text(tile, list[i] ? tools.chordName({ d: list[i].d, q: list[i].q }, 0) : '');
+      });
+      rows.forEach(({ name, cells }) => cells.forEach((cell, i) => {
+        cell.hidden = !list[i];
+        if (list[i]) {
+          const grip = gripOf(name, list[i].d, list[i].q);
+          cell.firstChild.innerHTML = gripPicture(name, grip);
+          text(cell.lastChild, gripText(grip));
+        }
+      }));
+    }
+    const playing = here.bar < 0 ? 0 : here.bar;
+    const into = deck ? mod((song ? follow.songStep(deck, step) : step) + now - step, BAR) : 0;
+    for (const nodes of [tiles, ...rows.map(({ cells }) => cells)]) {
+      nodes.forEach((node, i) => node.classList.toggle('now', Boolean(deck) && i === playing));
+    }
+    box.style.setProperty('--p', (into / BAR).toFixed(3));
+    beats.forEach((node, i) => node.classList.toggle('on', i === Math.floor(into / 4)));
+    fill.hidden = !deck;
+    const nameAt = ({ root, chord }) => tools.chordName(follow.chordOf(root, chord), 0);
+    text(current, deck ? nameAt(here) : '–');
+    const after = follow.harmony(info, Math.floor(now - into + BAR + 0.5));
+    text(coming, after.deck < 0 ? '' : `→ ${nameAt(after)}`);
+  }
+
+  return { draw, toggle, shown: () => open };
+}
