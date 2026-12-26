@@ -4,17 +4,29 @@ const GRID = 4;
 
 /** Tiles figures can walk on: floor, bridge, sludge (slow) and spikes. The others are `#` wall, `O` pillar and `%` pit. */
 export const WALKABLE = '.=~^';
-/** Number of different regions; each lasts two floors and ends with its boss. */
-export const BIOMES = 5;
+/* Regions in the order in which the heroes meet them; the numbers are indexes in `STYLES`. */
+const ORDER = [0, 5, 1, 6, 2, 7, 3, 4];
+/** Number of different regions; each lasts two floors, the second one is the arena of its boss. */
+export const BIOMES = ORDER.length;
+
+/**
+ * Whether a floor is a boss level: a short way to one big arena.
+ *
+ * @param {number} floor - Depth, starting at 1.
+ * @returns {boolean} `true` for every second floor.
+ */
+export function isArena(floor) {
+  return floor % 2 === 0;
+}
 
 /**
  * Region of a floor.
  *
  * @param {number} floor - Depth, starting at 1.
- * @returns {number} Index from 0 to `BIOMES - 1`.
+ * @returns {number} Index from 0 to `BIOMES - 1`, the same as in `THEMES` of the browser.
  */
 export function biomeOf(floor) {
-  return Math.floor((floor - 1) / 2) % BIOMES;
+  return ORDER[Math.floor((floor - 1) / 2) % BIOMES];
 }
 
 /* Outlines; u and v run from -1 to 1. Each one contains the middle and hangs together. */
@@ -40,22 +52,36 @@ const PATTERNS = {
   lanes: (a, b, x) => (x % 4 === 1 && b < 0.8 ? '^' : '.'),
   ring: (a, b) => (Math.max(a, b) > 0.5 && Math.max(a, b) < 0.78 ? '^' : '.'),
   chess: (a, b, x, y) => ((x + y) % 2 === 0 && a > 0.2 && Math.max(a, b) < 0.85 ? '^' : '.'),
+  grove: (a, b, x, y) => ((x * 7 + y * 11) % 9 === 0 && a + b > 0.45 ? 'O' : '.'),
+  columns: (a, b) => (a > 0.42 && a < 0.54 && b > 0.4 && b < 0.62 ? 'O' : '.'),
+  lakes: (a, b) => ((a - 0.6) ** 2 + (b - 0.62) ** 2 < 0.045 ? '~' : a > 0.28 && a < 0.36 && b > 0.5 && b < 0.68 ? 'O' : '.'),
+  grill: (a, b, x) => (b > 0.72 && x % 3 !== 0 ? '^' : a > 0.5 && a < 0.62 && b > 0.25 && b < 0.45 ? 'O' : '.'),
+  thicket: (a, b, x, y) => (a * a + b * b > 0.4 && (x * 7 + y * 5) % 11 === 0 ? 'O' : '.'),
+  trenches: (a, b) => (a > 0.4 && a < 0.72 && b > 0.48 && b < 0.7 ? '%' : '.'),
   maze: (a, b, x) => (x % 4 === 2 && b > 0.3 && a > 0.2 ? 'O' : '.'),
 };
 
-/* Which outlines and furniture fit the region: cellar, sewer, mushroom cave, crypt, kitchen */
+/* Which outlines and furniture fit the region: cellar, sewer, mushroom cave, crypt, kitchen, forest, sea, spaceship */
 const STYLES = [
   { shapes: ['rect', 'corner', 'hall', 'rect'], patterns: ['pillars', 'gallery', 'maze', 'empty', 'pool'] },
   { shapes: ['rect', 'octagon', 'hall', 'cross'], patterns: ['pool', 'moat', 'chasm', 'swamp', 'gallery'] },
   { shapes: ['cave', 'round', 'cave', 'cross'], patterns: ['swamp', 'pool', 'pillars', 'empty', 'chasm'] },
   { shapes: ['octagon', 'cross', 'hall', 'rect'], patterns: ['gallery', 'lanes', 'pillars', 'moat', 'ring'] },
   { shapes: ['rect', 'octagon', 'corner', 'round'], patterns: ['chasm', 'chess', 'moat', 'lanes', 'pillars'] },
+  { shapes: ['cave', 'round', 'cave', 'corner'], patterns: ['grove', 'swamp', 'grove', 'pool', 'maze'] },
+  { shapes: ['round', 'cave', 'octagon', 'cave'], patterns: ['chasm', 'swamp', 'pillars', 'moat', 'grove'] },
+  { shapes: ['octagon', 'rect', 'cross', 'hall'], patterns: ['gallery', 'chess', 'chasm', 'lanes', 'ring'] },
+];
+/* Cover and dangers of the boss arenas, by region. Everything stays away from the middle, where the boss waits. */
+const ARENAS = [
+  { shape: 'rect', pattern: 'columns' }, { shape: 'octagon', pattern: 'lakes' }, { shape: 'round', pattern: 'lakes' }, { shape: 'octagon', pattern: 'columns' },
+  { shape: 'rect', pattern: 'grill' }, { shape: 'round', pattern: 'thicket' }, { shape: 'octagon', pattern: 'trenches' }, { shape: 'octagon', pattern: 'trenches' },
 ];
 const SPECIALS = ['shop', 'altar', 'plates', 'ambush', 'elite', 'trap'];
 
 /**
  * Builds a random floor. The ground plan grows room by room, so no two floors have the same outline.
- * Dead ends hold the special rooms, which makes detours worthwhile.
+ * Dead ends hold the special rooms, which makes detours worthwhile. Every second floor is a boss arena instead.
  *
  * @param {number} floor - Depth, starting at 1; deeper floors have more rooms.
  * @param {() => number} random - Random source in [0, 1).
@@ -64,6 +90,9 @@ const SPECIALS = ['shop', 'altar', 'plates', 'ambush', 'elite', 'trap'];
  *   Tiles and rooms in tile units. Room 0 is the start, the farthest one holds the exit. Torches hang on wall tiles.
  */
 export function digFloor(floor, random) {
+  if (isArena(floor)) {
+    return digArena(floor, random);
+  }
   const biome = biomeOf(floor);
   const whole = (from, to) => from + Math.floor(random() * (to - from + 1));
   const pick = (list) => list[Math.floor(random() * list.length)];
@@ -140,6 +169,45 @@ export function digFloor(floor, random) {
     return { x: x0, y: y0, w: rw, h: rh, kind, links: links[i] };
   });
 
+  return finish({ w, h, biome, cells, rooms }, random);
+}
+
+/**
+ * Boss level: start, a hall with the trader, a well next to it, and then the arena.
+ *
+ * @param {number} floor - Depth of the floor.
+ * @param {() => number} random - Random source in [0, 1).
+ * @returns {any} The same as `digFloor`.
+ */
+function digArena(floor, random) {
+  const biome = biomeOf(floor);
+  const w = 56;
+  const h = 24;
+  const cells = new Array(w * h).fill('#');
+  const { shape, pattern } = ARENAS[biome];
+  const rooms = [
+    { x: 2, y: 9, w: 9, h: 7, kind: 'start', links: [1] },
+    { x: 14, y: 8, w: 10, h: 8, kind: 'shop', links: [0, 2, 3] },
+    { x: 15, y: 2, w: 8, h: 4, kind: 'well', links: [1] },
+    { x: 28, y: 3, w: 26, h: 18, kind: 'exit', links: [1] },
+  ];
+  for (const room of rooms) {
+    const arena = room.kind === 'exit';
+    for (let y = 0; y < room.h; y++) {
+      for (let x = 0; x < room.w; x++) {
+        const u = ((x + 0.5) / room.w) * 2 - 1;
+        const v = ((y + 0.5) / room.h) * 2 - 1;
+        if (!arena || SHAPES[shape](u, v, random())) {
+          cells[(room.y + y) * w + room.x + x] = arena ? PATTERNS[pattern](Math.abs(u), Math.abs(v), x, y) : '.';
+        }
+      }
+    }
+  }
+  return finish({ w, h, biome, cells, rooms }, random);
+}
+
+/** Connects the rooms, closes pockets nobody can reach and hangs up the torches. */
+function finish({ w, h, biome, cells, rooms }, random) {
   // Corridors start in the middle of the rooms. They cut through everything solid, so every room can be reached.
   const center = (room) => [room.x + Math.floor(room.w / 2), room.y + Math.floor(room.h / 2)];
   const carve = (x0, y0, x1, y1) => {

@@ -44,6 +44,7 @@ import { skyPage } from './src/sky-page.js';
 import { runCrypt } from './src/crypt-client.js';
 import { createCryptArt } from './src/crypt-art.js';
 import { ABILITIES, CARDS, CLASSES, CryptGame, DEALS, FOREVER, QUIRKS } from './src/crypt-game.js';
+import { createCryptMusic, cryptScore } from './src/crypt-music.js';
 import { cryptPage } from './src/crypt-page.js';
 import { SnakeGame } from './src/snake-game.js';
 import { acceptWebSocket } from './src/ws.js';
@@ -104,7 +105,7 @@ const routes = {
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
-  '/keller.js': [javascript, `${shared}${motion}${stats}(${runCrypt})(createKit, createStats, createNetcode, motion, ${JSON.stringify({ CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
+  '/keller.js': [javascript, `${shared}${motion}${stats}(${runCrypt})(createKit, createStats, createNetcode, motion, ${JSON.stringify({ CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt}, (${cryptScore})(), ${createCryptMusic});\n`],
   '/tiefer': [html, digPage],
   '/tiefer.js': [javascript, `${shared}const skillCost = ${skillCost};\n(${runDig})(createKit, ${JSON.stringify(TREE)}, skillCost);\n`],
 };

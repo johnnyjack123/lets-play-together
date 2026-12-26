@@ -47,6 +47,7 @@ h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #fresh, #camp .wide { width: 100%; margin-top: 10px; } #camp .wide { min-height: 46px; }
 #classes { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 #camp button { border-radius: 15px; background: #35265f; text-align: left; padding: 9px 12px; font-size: 13px; line-height: 1.3; min-height: 62px; }
+#classes button:disabled { opacity: .4; cursor: default; }
 #camp button strong { font-size: 16px; display: block; } #camp button.mine { box-shadow: inset 0 0 0 3px #b78bff; }
 #shop button, .shelf button { width: 100%; display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; min-height: 54px; margin-bottom: 6px; } #shop span, .shelf span { font-size: 23px; } #shop b, .shelf b { font-size: 16px; } #shop button:disabled, .shelf button:disabled { opacity: .5; cursor: default; }
 #camp #ready { position: sticky; bottom: 0; width: 100%; text-align: center; background: #b78bff; color: #170a33; font-size: 18px; font-weight: 800; box-shadow: 0 0 0 8px #1a1330; } #camp #ready.mine { background: #5ae0b0; }
