@@ -8,6 +8,7 @@ export const GAMES = {
   rennen: { title: 'SCHRÄGLAGE', color: '#ff7a2f', text: '3D-Rennen mit Kippen' },
   tiefer: { title: 'TIEFER', color: '#ffb02e', text: 'Zusammen endlos graben' },
   kapelle: { title: 'KRACHKAPELLE', color: '#39e0c8', text: 'Zusammen Musik bauen' },
+  platten: { title: 'PLATTENBAU', color: '#c86bff', text: 'Zusammen auflegen und Songs mixen' },
   hoeher: { title: 'HÖHER', color: '#ff8f5a', text: 'Mit dem Luftschiff zum Mond' },
   keller: { title: 'KELLERKINDER', color: '#b78bff', text: 'Dungeon Crawler im Team' },
 };

@@ -18,10 +18,10 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     bolt: ['Blitz', '#e05cff', 'M13 2L5 14h6l-1 8 8-12h-6z'],
   };
   const THEMES = {
-    city: { name: 'Neonstadt', top: '#0b0630', horizon: '#e0468f', ground: '#1c1145', road: '#2b2547', verge: '#3a2470', wall: '#2fe6d0', sun: '#ffcf6a', light: 0.62, prop: 'tower' },
-    desert: { name: 'Kaktuskurve', top: '#3a1a6e', horizon: '#ffb070', ground: '#c4683a', road: '#54414f', verge: '#e08a4c', wall: '#ff5a3c', sun: '#fff0b8', light: 0.8, prop: 'cactus' },
-    snow: { name: 'Eiszapfenring', top: '#17408a', horizon: '#cfeaff', ground: '#dcedfb', road: '#51617c', verge: '#f4faff', wall: '#ff3d8b', sun: '#ffffff', light: 0.86, prop: 'pine' },
-    candy: { name: 'Zuckerschock', top: '#48a8ff', horizon: '#ffdcee', ground: '#7fd99a', road: '#6d5a8c', verge: '#a9efb0', wall: '#ff7ab8', sun: '#fffbe0', light: 0.88, prop: 'lolly' },
+    city: { name: 'Neonstadt', top: '#0b0630', horizon: '#e0468f', ground: '#1c1145', road: '#2b2547', verge: '#3a2470', wall: '#2fe6d0', sun: '#ffcf6a', light: 1, night: 1, prop: 'tower' },
+    desert: { name: 'Kaktuskurve', top: '#3a1a6e', horizon: '#ffb070', ground: '#c4683a', road: '#54414f', verge: '#e08a4c', wall: '#ff5a3c', sun: '#fff0b8', light: 0.98, night: 0, prop: 'cactus' },
+    snow: { name: 'Eiszapfenring', top: '#17408a', horizon: '#cfeaff', ground: '#dcedfb', road: '#51617c', verge: '#f4faff', wall: '#ff3d8b', sun: '#ffffff', light: 0.95, night: 0, prop: 'pine' },
+    candy: { name: 'Zuckerschock', top: '#48a8ff', horizon: '#ffdcee', ground: '#7fd99a', road: '#6d5a8c', verge: '#a9efb0', wall: '#ff7ab8', sun: '#fffbe0', light: 1, night: 0, prop: 'lolly' },
   };
 
   const net = createNetcode();
@@ -57,6 +57,11 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       kit.hiss('bandpass', 400, 3200, 0.7, 0.4);
       kit.tone(120, 500, 0.6, 'sawtooth', 0.1);
     },
+    mini: () => {
+      kit.tone(300, 900, 0.22, 'square', 0.09);
+      kit.hiss('bandpass', 700, 3600, 0.45, 0.3);
+    },
+    charge: () => kit.tone(720, 1080, 0.09, 'triangle', 0.16),
     rocket: () => kit.hiss('bandpass', 2500, 500, 0.6, 0.5),
     oil: () => kit.tone(240, 90, 0.25, 'sine', 0.4),
     shield: () => kit.tone(500, 1000, 0.3, 'sine', 0.25),
@@ -85,7 +90,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     }
     own.correct({ dist: p[1], d: p[2], psi: p[3], v: p[4] }, message.at);
     if (own.state) {
-      Object.assign(own.state, { boost: p[5] & 1, spin: p[7], top: p[9], push: own.state.push ?? 0 });
+      Object.assign(own.state, { boost: p[5] & 1, spin: p[7], top: p[9], push: own.state.push ?? 0, drift: own.state.drift ?? 0, charge: own.state.charge ?? 0 });
     }
   }
 
@@ -159,7 +164,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       const turn = ((screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI) / 180;
       const lean = gx * Math.cos(turn) - gy * Math.sin(turn);
       gyro.roll = Math.asin(Math.max(-1, Math.min(1, lean)));
-      const raw = Math.max(-1, Math.min(1, lean / Math.sin((27 * Math.PI) / 180)));
+      const raw = Math.max(-1, Math.min(1, lean / Math.sin((24 * Math.PI) / 180)));
       gyro.steer = Math.abs(raw) < 0.04 ? 0 : Math.sign(raw) * Math.abs(raw) ** 1.15;
     });
   }
@@ -186,11 +191,11 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     if (left || right || !kit.touch) {
       const target = (right ? 1 : 0) - (left ? 1 : 0);
       // Keys are digital; easing makes small corrections possible.
-      steer += Math.max(-0.14, Math.min(0.14, target - steer));
+      steer += Math.max(-0.18, Math.min(0.18, target - steer));
     } else {
       steer = gyro.active ? gyro.steer : thumb.value;
     }
-    const brake = brakes.size > 0 || keys.has('KeyS') || keys.has('ArrowDown');
+    const brake = brakes.size > 0 || ['KeyS', 'ArrowDown', 'ShiftLeft', 'ShiftRight'].some((key) => keys.has(key));
     braking = brake;
     kit.control(Math.round(steer * 100) / 100, brake ? 1 : 0);
   }
@@ -205,7 +210,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       if (!event.repeat) {
         useItem();
       }
-    } else if (/^(Key[ADS]|Arrow)/.test(event.code)) {
+    } else if (/^(Key[ADS]|Arrow|Shift)/.test(event.code)) {
       event.preventDefault();
       keys.add(event.code);
     }
@@ -234,7 +239,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
   });
   stage.addEventListener('pointermove', (event) => {
     if (event.pointerId === thumb.pointer) {
-      thumb.value = Math.max(-1, Math.min(1, (event.clientX - thumb.x0) / 65));
+      thumb.value = Math.max(-1, Math.min(1, (event.clientX - thumb.x0) / 55));
     }
   });
   $('brakeButton').addEventListener('pointerdown', (event) => {
@@ -345,14 +350,74 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     }
   }
 
-  function wheel(data, [x, y, z], r, w) {
-    const rim = (i, side) => [x + Math.cos((i / 10) * TAU) * r, y + Math.sin((i / 10) * TAU) * r, z + (side * w) / 2];
-    for (let i = 0; i < 10; i++) {
-      quad(data, rim(i, -1), rim(i + 1, -1), rim(i + 1, 1), rim(i, 1), [0.09, 0.08, 0.12], 0, [x, y, z]);
-      for (const side of [-1, 1]) {
-        triangle(data, rim(i, side), rim(i + 1, side), [x, y, z + (side * w) / 2], i % 2 ? [0.75, 0.75, 0.8] : [0.25, 0.24, 0.3], 0, [x, y, z]);
+  /**
+   * Smooth surface over rings with the same number of points, e.g. a car body. Its normals are averaged, so few
+   * triangles look round. `color` may be a function of ring and point. A negative `glow` means glossy.
+   */
+  function skin(data, rings, color, glow = 0) {
+    const count = rings[0].length;
+    const centers = rings.map((ring) => [0, 1, 2].map((k) => ring.reduce((sum, p) => sum + p[k], 0) / count));
+    const vertex = (i, j) => rings[i][((j % count) + count) % count];
+    const normal = (i, j) => {
+      const before = Math.max(0, i - 1);
+      const after = Math.min(rings.length - 1, i + 1);
+      const p = vertex(i, j);
+      const along = vertex(after, j).map((v, k) => v - vertex(before, j)[k]);
+      const around = vertex(i, j + 1).map((v, k) => v - vertex(i, j - 1)[k]);
+      let n = cross(along, around);
+      if (Math.hypot(...n) < 1e-6) {
+        // A ring without size is a tip; it looks away from the rest.
+        const inner = centers[i === 0 ? 1 : i - 1];
+        return normalize(p.map((v, k) => v - inner[k]));
+      }
+      n = normalize(n);
+      const out = p.map((v, k) => v - (centers[before][k] + centers[after][k]) / 2);
+      return n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? n.map((v) => -v) : n;
+    };
+    const push = (i, j, tint) => data.push(...vertex(i, j), ...normal(i, j), ...tint, glow);
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let j = 0; j < count; j++) {
+        const tint = typeof color === 'function' ? color(i, j) : color;
+        for (const [a, b] of [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]]) {
+          push(a, b, tint);
+        }
       }
     }
+    for (const end of [0, rings.length - 1]) {
+      const tint = typeof color === 'function' ? color(end, 0) : color;
+      for (let j = 0; j < count; j++) {
+        triangle(data, vertex(end, j), vertex(end, j + 1), centers[end], tint, glow, centers[Math.floor(rings.length / 2)]);
+      }
+    }
+  }
+
+  /** Round body from a profile of `[radius, height]`, turned around the axis `y` (standing) or `z` (wheels). */
+  function lathe(data, [x, y, z], profile, color, glow = 0, sides = 12, axis = 'y') {
+    skin(data, profile.map(([r, h]) => Array.from({ length: sides }, (_, i) => {
+      const a = (i / sides) * TAU;
+      return axis === 'y' ? [x + Math.cos(a) * r, y + h, z + Math.sin(a) * r] : [x + Math.cos(a) * r, y + Math.sin(a) * r, z + h];
+    })), color, glow);
+  }
+
+  /** Smooth ellipsoid with the radii `size`. */
+  function blob(data, [x, y, z], [rx, ry, rz], color, glow = 0, sides = 12) {
+    const rows = Math.max(4, Math.round(sides * 0.6));
+    skin(data, Array.from({ length: rows + 1 }, (_, i) => {
+      const b = (i / rows) * Math.PI;
+      return Array.from({ length: sides }, (__, j) => {
+        const a = (j / sides) * TAU;
+        return [x + rx * Math.sin(b) * Math.cos(a), y + ry * Math.cos(b), z + rz * Math.sin(b) * Math.sin(a)];
+      });
+    }), color, glow);
+  }
+
+  /** Car body from cross-sections `[x, middle, half height, half width]` with rounded corners. */
+  function hull(data, sections, color, glow, sides = 16) {
+    const bent = (v) => Math.sign(v) * Math.abs(v) ** 0.62;
+    skin(data, sections.map(([x, y, h, w]) => Array.from({ length: sides }, (_, i) => {
+      const a = ((i + 0.5) / sides) * TAU;
+      return [x, y + bent(Math.sin(a)) * h, bent(Math.cos(a)) * w];
+    })), color, glow);
   }
 
   function upload(data) {
@@ -378,10 +443,11 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     theme = THEMES[info.theme];
     track = buildTrack(info.track);
     if (world) {
-      gl.deleteBuffer(world.land.buffer);
-      gl.deleteBuffer(world.hills.buffer);
+      Object.values(world).forEach((mesh) => gl.deleteBuffer(mesh.buffer));
     }
-    world = { land: upload(buildLand(info)), hills: upload(buildHills()) };
+    const { data, high } = buildLand(info);
+    world = { land: upload(data), scene: upload(high), hills: upload(buildHills()) };
+    skids.used = skids.next = 0;
     camera.ready = false;
     particles.length = 0;
   }
@@ -397,6 +463,8 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
 
   function buildLand(info) {
     const data = [];
+    /* Everything that stands on the ground and casts shadows */
+    const high = [];
     const random = seeded(Math.round(track.length * 100) + 1);
     const colors = Object.fromEntries(['ground', 'road', 'verge', 'wall'].map((k) => [k, rgb(theme[k])]));
     const white = [1, 1, 1];
@@ -404,13 +472,17 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     const { n } = track;
     /** Point at sample i, sideways offset d and height h above the road. */
     const at = (i, d, h) => {
+      const part = i - Math.floor(i);
+      if (part > 0) {
+        return blend(at(Math.floor(i), d, h), at(Math.floor(i) + 1, d, h), part);
+      }
       const k = ((i % n) + n) % n;
       return [track.x[k] - Math.sin(track.heading[k]) * d, track.y[k] + h, track.z[k] + Math.cos(track.heading[k]) * d];
     };
     const strip = (i, d0, h0, d1, h1, color, glow = 0, inside = null) =>
       quad(data, at(i, d0, h0), at(i, d1, h1), at(i + 1, d1, h1), at(i + 1, d0, h0), color, glow, inside);
     const slab = (i0, i1, d0, d1, h0, h1, color, glow = 0) =>
-      hexahedron(data, [h0, h1].flatMap((h) => [at(i0, d0, h), at(i0, d1, h), at(i1, d1, h), at(i1, d0, h)]), color, glow);
+      hexahedron(high, [h0, h1].flatMap((h) => [at(i0, d0, h), at(i0, d1, h), at(i1, d1, h), at(i1, d0, h)]), color, glow);
 
     for (let i = 0; i < n; i++) {
       const band = Math.floor(i / 4) % 2;
@@ -441,7 +513,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       }
     }
     for (const side of [-1, 1]) {
-      slab(0, 1, side * 11.8, side * 13, -4, 8.6, colors.wall, 0.25);
+      slab(0, 1, side * 11.8, side * 13, -4, 8.6, blend(colors.wall, black, 0.2), -0.6);
     }
     for (let col = 0; col < 20; col++) {
       for (let row = 0; row < 2; row++) {
@@ -465,6 +537,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
         quad(data, corner(ix, iz), corner(ix + 1, iz), corner(ix + 1, iz + 1), corner(ix, iz + 1), color);
       }
     }
+    buildTrackside({ data, high, at, random, slab, white, black });
     for (let k = 0; k < 230; k++) {
       const i = Math.floor(random() * n);
       const side = random() < 0.5 ? -1 : 1;
@@ -475,98 +548,317 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
         free = Math.hypot(track.x[j] - spot[0], track.z[j] - spot[2]) > 25;
       }
       if (free) {
-        addProp(data, spot, random, black, white);
+        addProp(high, spot, random, black, white);
       }
     }
-    return data;
+    return { data, high };
+  }
+
+  /** Lamps, arrow boards, arches, a grandstand and balloons, which make the circuit look like an event. */
+  function buildTrackside({ high, at, random, slab, white, black }) {
+    const { n } = track;
+    const metal = [0.42, 0.42, 0.52];
+    const accent = rgb(theme.wall);
+    const party = () => rgb(kit.COLORS[Math.floor(random() * 8)]);
+    for (let i = 14; i < n - 8; i += 13) {
+      const side = (i / 13) % 2 < 1 ? 1 : -1;
+      if (Math.abs(track.curve[i]) < 1 / 60) {
+        const foot = at(i, side * 13, -1);
+        lathe(high, foot, [[0.32, 0], [0.16, 0.8], [0.12, 7.6]], metal, -0.4, 6);
+        const head = at(i, side * 10.6, 6.7);
+        hexahedron(high, [0, 0.16].flatMap((h) => [at(i, side * 13, 6.6 + h), at(i, side * 10, 6.7 + h), at(i + 0.1, side * 10, 6.7 + h), at(i + 0.1, side * 13, 6.6 + h)]), metal, 0);
+        blob(high, head, [0.75, 0.22, 0.75], [1, 0.93, 0.7], 1, 8);
+      }
+    }
+    // Arrows on the outside of sharp curves show the way early.
+    for (let i = 0; i < n; i += 5) {
+      const bend = track.curve[i];
+      if (Math.abs(bend) > 1 / 48) {
+        const side = -Math.sign(bend);
+        const d = side * 13;
+        slab(i, i + 1.6, d, d + side * 0.3, 0.6, 3, [0.08, 0.06, 0.14], -0.5);
+        const p = (k, h) => at(Math.floor(i), d - side * 0.12, h).map((v, axis) => v + (at(i + 2, d - side * 0.12, h)[axis] - v) * k);
+        for (const offset of [0.08, 0.4]) {
+          quad(high, p(offset, 0.9), p(offset + 0.16, 0.9), p(offset + 0.4, 1.8), p(offset + 0.24, 1.8), accent, 1);
+          quad(high, p(offset + 0.24, 1.8), p(offset + 0.4, 1.8), p(offset + 0.16, 2.7), p(offset, 2.7), accent, 1);
+        }
+      }
+    }
+    // Inflatable arches over the item boxes.
+    for (const part of [0.17, 0.42, 0.67, 0.9]) {
+      const i = Math.round(part * n) + 2;
+      const tone = party();
+      skin(high, Array.from({ length: 19 }, (_, k) => {
+        const angle = (k / 18) * Math.PI;
+        const base = at(i, 0, 0);
+        const across = at(i, 1, 0).map((v, axis) => v - base[axis]);
+        return Array.from({ length: 10 }, (__, j) => {
+          const a = (j / 10) * TAU;
+          const reach = Math.cos(angle) * (13 + Math.cos(a) * 0.95);
+          const along = Math.sin(a) * 0.95;
+          return [base[0] + across[0] * reach + across[2] * along, base[1] - 1 + Math.sin(angle) * (9.4 + Math.cos(a) * 0.95), base[2] + across[2] * reach - across[0] * along];
+        });
+      }), (ring) => (ring % 4 < 2 ? tone : white), -0.35);
+    }
+    // Grandstand with a colorful crowd along the start.
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 4; row++) {
+        const d = side * (15 + row * 1.7);
+        slab(3, 17, d, d + side * 1.7, -3, 0.8 + row * 1.1, blend(accent, black, 0.62), 0);
+        for (let seat = 0; seat < 24; seat++) {
+          if (random() < 0.8) {
+            const spot = at(3 + Math.floor(seat * 0.57), d + side * 0.8, 0.8 + row * 1.1);
+            const shirt = party();
+            blob(high, [spot[0], spot[1] + 0.45, spot[2]], [0.4, 0.55, 0.4], shirt, 0, 6);
+            blob(high, [spot[0], spot[1] + 1.15, spot[2]], [0.27, 0.3, 0.27], [[1, 0.8, 0.62], [0.55, 0.36, 0.25], [0.86, 0.62, 0.45]][Math.floor(random() * 3)], 0, 6);
+          }
+        }
+      }
+      slab(3, 17, side * 14.6, side * 22, 8.2, 8.5, accent, -0.5);
+      for (const i of [3, 10, 16]) {
+        slab(i, i + 0.2, side * 21.4, side * 21.8, -3, 8.3, metal, 0);
+      }
+    }
+    for (let k = 0; k < 7; k++) {
+      const angle = (k / 7) * TAU + random();
+      const radius = 190 + random() * 110;
+      const spot = [Math.cos(angle) * radius, 52 + random() * 48, Math.sin(angle) * radius];
+      const one = party();
+      const two = random() < 0.5 ? white : party();
+      lathe(high, spot, [[1.6, -11], [5, -6], [8.6, 0], [8.9, 4], [7, 8.4], [3.6, 10.8], [0, 11.6]],
+        (_, j) => (j % 4 < 2 ? one : two), -0.2, 16);
+      box(high, [spot[0], spot[1] - 14.5, spot[2]], [2.4, 1.8, 2.4], [0.5, 0.32, 0.18]);
+    }
   }
 
   function addProp(data, [x, y, z], random, black, white) {
     const s = 0.8 + random() * 0.9;
+    const party = () => rgb(kit.COLORS[Math.floor(random() * 8)]);
     if (theme.prop === 'tower') {
-      const h = 10 + random() * 30;
+      const h = 12 + random() * 34;
       const w = 5 + random() * 6;
-      const neon = rgb(kit.COLORS[Math.floor(random() * 8)]);
-      box(data, [x, y + h / 2, z], [w, h, w], [0.13, 0.09, 0.28]);
-      box(data, [x, y + h, z], [w + 0.5, 0.5, w + 0.5], neon, 1);
-      for (let level = 3; level < h - 2; level += 3) {
-        if (random() < 0.75) {
-          const lit = random() < 0.5 ? [1, 0.85, 0.5] : neon;
-          box(data, [x, y + level, z], [w + 0.15, 0.9, w * (0.3 + random() * 0.5)], lit, 0.9);
-          box(data, [x, y + level, z], [w * (0.3 + random() * 0.5), 0.9, w + 0.15], lit, 0.9);
+      const neon = party();
+      const shell = blend([0.12, 0.09, 0.3], [0.2, 0.12, 0.38], random());
+      const tiers = random() < 0.5 ? 1 : 2;
+      for (let tier = 0; tier < tiers; tier++) {
+        const width = w * (1 - tier * 0.35);
+        const from = tier * h * 0.6;
+        const to = tier === 0 && tiers === 2 ? h * 0.6 : h;
+        box(data, [x, y + (from + to) / 2, z], [width, to - from, width], shell, -0.75);
+        box(data, [x, y + to, z], [width + 0.5, 0.35, width + 0.5], neon, 1);
+        for (let level = from + 2.4; level < to - 1.5; level += 2.4) {
+          if (random() < 0.8) {
+            const lit = random() < 0.6 ? [1, 0.82, 0.45] : random() < 0.5 ? neon : [0.55, 0.8, 1];
+            box(data, [x, y + level, z], [width + 0.12, 0.75, width * (0.25 + random() * 0.6)], lit, 0.85);
+            box(data, [x, y + level, z], [width * (0.25 + random() * 0.6), 0.75, width + 0.12], lit, 0.85);
+          }
         }
       }
+      lathe(data, [x, y + h, z], [[0.2, 0], [0.05, 5]], [0.4, 0.4, 0.5], 0, 5);
+      blob(data, [x, y + h + 5, z], [0.3, 0.3, 0.3], [1, 0.25, 0.3], 1, 6);
     } else if (theme.prop === 'cactus') {
-      if (random() < 0.45) {
-        cone(data, [x, y, z], 4 * s, 5 * s, blend(rgb(theme.ground), black, 0.25), 0, 6, 0.55);
-      } else {
-        const green = [0.2, 0.55, 0.32];
-        cone(data, [x, y, z], 0.9 * s, 6.5 * s, green, 0, 7, 0.8);
-        for (const side of [-1, 1]) {
-          box(data, [x + side * 1.4 * s, y + 3.2 * s, z], [1.8 * s, 0.8 * s, 0.8 * s], green);
-          box(data, [x + side * 2.1 * s, y + 4.3 * s, z], [0.8 * s, 2.4 * s, 0.8 * s], green);
+      const kind = random();
+      if (kind < 0.25) {
+        const base = rgb(theme.ground);
+        const r = 5 * s;
+        lathe(data, [x, y - 1, z], [[r * 1.15, 0], [r, r * 0.5], [r * 0.82, r * 0.55], [r * 0.8, r * 1.1], [r * 0.62, r * 1.18], [r * 0.58, r * 1.6], [0, r * 1.66]],
+          (ring) => blend(base, ring % 2 ? white : black, ring % 2 ? 0.14 : 0.3), 0, 9);
+      } else if (kind < 0.45) {
+        for (let i = 0; i < 3; i++) {
+          blob(data, [x + (i - 1) * 1.6 * s, y + 0.7, z + random() * 2], [1.3 * s, (0.8 + random()) * s, 1.1 * s], blend(rgb(theme.ground), black, 0.2 + random() * 0.2), 0, 7);
         }
-        ball(data, [x, y + 6.8 * s, z], 0.6 * s, [1, 0.35, 0.55], 0.4, 6);
+      } else {
+        const green = blend([0.16, 0.5, 0.3], [0.35, 0.62, 0.28], random());
+        const ribbed = (_, j) => (j % 2 ? green : blend(green, black, 0.18));
+        lathe(data, [x, y, z], [[0.75 * s, 0], [0.9 * s, 1.5 * s], [0.9 * s, 5.6 * s], [0.55 * s, 6.5 * s], [0, 6.8 * s]], ribbed, 0, 12);
+        for (const side of [-1, 1]) {
+          const lift = (1.8 + random() * 1.4) * s;
+          blob(data, [x + side * 1.15 * s, y + lift, z], [1.1 * s, 0.45 * s, 0.45 * s], green, 0, 8);
+          lathe(data, [x + side * 2 * s, y + lift - 0.2 * s, z], [[0.3 * s, -0.2 * s], [0.5 * s, 0.2 * s], [0.5 * s, 2 * s], [0, 2.6 * s]], ribbed, 0, 10);
+        }
+        blob(data, [x, y + 6.9 * s, z], [0.5 * s, 0.35 * s, 0.5 * s], [1, 0.35, 0.6], 0.3, 7);
       }
     } else if (theme.prop === 'pine') {
-      cone(data, [x, y, z], 0.7 * s, 2.5 * s, [0.4, 0.26, 0.2], 0, 5, 0.8);
-      for (let i = 0; i < 3; i++) {
-        cone(data, [x, y + (1.8 + i * 2.1) * s, z], (3.3 - i * 0.8) * s, 3.3 * s, blend([0.1, 0.42, 0.4], white, i * 0.24), 0, 7);
+      if (random() < 0.1) {
+        blob(data, [x, y + 1.3, z], [1.6, 1.5, 1.6], white, -0.1);
+        blob(data, [x, y + 3.4, z], [1.1, 1.05, 1.1], white, -0.1);
+        blob(data, [x, y + 5, z], [0.75, 0.72, 0.75], white, -0.1);
+        lathe(data, [x, y + 5.5, z], [[1, 0], [1, 0.1], [0.6, 0.12], [0.6, 0.9], [0, 0.95]], black, 0, 10);
+        blob(data, [x, y + 4.25, z], [0.95, 0.24, 0.95], party(), 0, 10);
+      } else if (random() < 0.12) {
+        for (let i = 0; i < 4; i++) {
+          cone(data, [x + (random() - 0.5) * 4, y, z + (random() - 0.5) * 4], 0.9 * s, (3 + random() * 6) * s, [0.62, 0.88, 1], -0.9, 5);
+        }
+      } else {
+        const green = blend([0.06, 0.34, 0.33], [0.1, 0.46, 0.36], random());
+        lathe(data, [x, y, z], [[0.55 * s, 0], [0.4 * s, 2.4 * s]], [0.38, 0.25, 0.2], 0, 7);
+        for (let i = 0; i < 4; i++) {
+          const r = (3.3 - i * 0.72) * s;
+          const from = (1.5 + i * 1.65) * s;
+          lathe(data, [x, y + from, z], [[r * 0.2, 0.35 * s], [r, 0], [r * 0.62, 1 * s], [r * 0.22, 2.4 * s], [0, 2.7 * s]],
+            (ring) => (ring > 1 ? white : green), 0, 9);
+        }
       }
-    } else if (random() < 0.6) {
-      const color = rgb(kit.COLORS[Math.floor(random() * 8)]);
-      box(data, [x, y + 3.5 * s, z], [0.5, 7 * s, 0.5], white, 0.2);
-      ball(data, [x, y + 8 * s, z], 2.4 * s, color, 0.15, 10);
-      box(data, [x, y + 8 * s, z], [5 * s, 0.5, 0.7], white, 0.3);
     } else {
-      const color = blend(rgb(kit.COLORS[Math.floor(random() * 8)]), white, 0.35);
-      cone(data, [x, y, z], 4 * s, 2.6 * s, color, 0, 9, 0.85);
-      cone(data, [x, y + 2.6 * s, z], 3.6 * s, 2 * s, white, 0.1, 9, 0.7);
-      ball(data, [x, y + 5.4 * s, z], 0.9 * s, [0.95, 0.15, 0.25], 0.2, 8);
+      const kind = random();
+      const color = party();
+      if (kind < 0.45) {
+        lathe(data, [x, y, z], [[0.3, 0], [0.3, 7 * s]], (ring) => (ring % 2 ? color : white), -0.4, 7);
+        const turn = random() * Math.PI;
+        const flat = [];
+        lathe(flat, [0, 0, 0], [[0, -0.5 * s], [2.1 * s, -0.42 * s], [2.5 * s, 0], [2.1 * s, 0.42 * s], [0, 0.5 * s]], (_, j) => (j % 4 < 2 ? color : white), -0.7, 16, 'z');
+        // Turn the finished disc to a random side.
+        for (let i = 0; i < flat.length; i += 10) {
+          for (const o of [0, 3]) {
+            const [a, b] = [flat[i + o], flat[i + o + 2]];
+            flat[i + o] = a * Math.cos(turn) - b * Math.sin(turn) + (o ? 0 : x);
+            flat[i + o + 1] += o ? 0 : y + 8.6 * s;
+            flat[i + o + 2] = a * Math.sin(turn) + b * Math.cos(turn) + (o ? 0 : z);
+          }
+          data.push(...flat.slice(i, i + 10));
+        }
+      } else if (kind < 0.75) {
+        const soft = blend(color, white, 0.35);
+        lathe(data, [x, y, z], [[2.4 * s, 0], [3.4 * s, 2.6 * s]], (_, j) => (j % 2 ? soft : blend(soft, black, 0.2)), 0, 16);
+        lathe(data, [x, y + 2.6 * s, z], [[3.7 * s, 0], [3.8 * s, 0.7 * s], [2.9 * s, 1.5 * s], [2.6 * s, 2.1 * s], [1.6 * s, 2.7 * s], [1.2 * s, 3.3 * s], [0, 3.8 * s]], white, -0.25, 14);
+        blob(data, [x, y + 6.8 * s, z], [0.9 * s, 0.9 * s, 0.9 * s], [0.95, 0.12, 0.25], -0.9);
+      } else {
+        lathe(data, [x, y, z], [[2.2 * s, 0], [2.4 * s, 0.5 * s], [1.9 * s, 2.2 * s], [1.1 * s, 3.2 * s], [0, 3.5 * s]], color, -0.6, 12);
+      }
     }
   }
 
   function buildHills() {
     const data = [];
     const random = seeded(77);
-    const near = blend(rgb(theme.horizon), rgb(theme.top), 0.42);
-    for (let i = 0; i < 46; i++) {
-      const angle = (i / 46) * TAU + random() * 0.1;
-      const radius = 470 + random() * 90;
-      cone(data, [Math.cos(angle) * radius, GROUND - 6, Math.sin(angle) * radius], 60 + random() * 60, 35 + random() * 85,
-        blend(near, rgb(theme.horizon), random() * 0.45), 0.72, 5, theme.prop === 'desert' ? 0.6 : 0.08);
+    const far = rgb(theme.horizon);
+    const near = blend(far, rgb(theme.top), 0.42);
+    const cap = theme.prop === 'pine' ? [1, 1, 1] : null;
+    for (let layer = 0; layer < 2; layer++) {
+      for (let i = 0; i < 30; i++) {
+        const angle = (i / 30) * TAU + random() * 0.15;
+        const radius = 560 - layer * 110 + random() * 50;
+        const h = (theme.prop === 'cactus' ? 45 : 70) * (0.5 + random()) * (1 - layer * 0.35);
+        const r = 70 + random() * 60;
+        const color = blend(near, far, (layer ? 0.1 : 0.5) + random() * 0.2);
+        const profile = theme.prop === 'cactus' ? [[r, 0], [r * 0.75, h * 0.7], [r * 0.62, h], [0, h * 1.03]]
+          : theme.prop === 'pine' ? [[r, 0], [r * 0.5, h * 0.55], [r * 0.24, h * 0.95], [0, h * 1.3]] : [[r, 0], [r * 0.85, h * 0.45], [r * 0.5, h * 0.85], [0, h]];
+        lathe(data, [Math.cos(angle) * radius, GROUND - 6, Math.sin(angle) * radius], profile, cap ? (ring) => (ring > 1 ? blend(color, cap, 0.7) : color) : color, 0.7, 7);
+      }
     }
     return data;
   }
 
+  /* Body sections [x, middle, half height, half width], then wheels as [x, side, radius, width] */
+  const MODELS = [
+    { // Roadster
+      body: [[-2.15, 0.66, 0.1, 0.5], [-2, 0.7, 0.24, 0.8], [-1.3, 0.76, 0.34, 0.96], [-0.5, 0.68, 0.28, 0.84], [0.5, 0.66, 0.27, 0.84], [1.25, 0.66, 0.28, 0.94], [1.85, 0.57, 0.2, 0.78], [2.2, 0.5, 0.08, 0.5]],
+      wheels: [[-1.28, 0.95, 0.5, 0.42], [1.28, 0.94, 0.45, 0.36]], seat: -0.35, lift: 0,
+    },
+    { // Hot rod with a bare engine
+      body: [[-2.1, 0.84, 0.12, 0.6], [-1.9, 0.86, 0.32, 0.8], [-0.9, 0.86, 0.36, 0.84], [-0.2, 0.7, 0.24, 0.66], [1.2, 0.66, 0.24, 0.5], [2, 0.64, 0.26, 0.42], [2.12, 0.64, 0.14, 0.3]],
+      wheels: [[-1.3, 1.02, 0.62, 0.54], [1.5, 0.92, 0.42, 0.3]], seat: -0.75, lift: 0.18,
+    },
+    { // Buggy with a cage
+      body: [[-1.8, 0.84, 0.1, 0.42], [-1.6, 0.86, 0.26, 0.62], [-0.6, 0.78, 0.26, 0.74], [0.6, 0.76, 0.24, 0.7], [1.5, 0.74, 0.2, 0.56], [2, 0.68, 0.08, 0.34]],
+      wheels: [[-1.3, 1.02, 0.6, 0.44], [1.36, 1, 0.56, 0.38]], seat: -0.4, lift: 0.12,
+    },
+    { // Formula racer
+      body: [[-2.1, 0.62, 0.14, 0.3], [-1.6, 0.74, 0.34, 0.44], [-0.7, 0.68, 0.3, 0.72], [0.2, 0.6, 0.24, 0.62], [1.1, 0.52, 0.17, 0.34], [2.3, 0.4, 0.07, 0.16]],
+      wheels: [[-1.4, 0.98, 0.53, 0.5], [1.42, 0.96, 0.46, 0.4]], seat: -0.3, lift: -0.04,
+    },
+  ];
+
   const carMeshes = new Map();
+  /** Body and wheels of the car with this color. Wheels are separate, so they can turn. */
   function carMesh(index) {
     if (!carMeshes.has(index)) {
       const data = [];
-      const color = rgb(kit.COLORS[index]);
-      const dark = blend(color, [0.05, 0.02, 0.1], 0.5);
-      const white = [1, 1, 1];
-      box(data, [0, 0.5, 0], [4, 0.42, 1.9], dark);
-      box(data, [0.95, 0.83, 0], [2, 0.36, 1.75], color, 0.05, 0.86);
-      box(data, [-1.35, 0.88, 0], [1.3, 0.46, 1.8], color, 0.05, 0.9);
-      box(data, [-0.3, 0.75, 0], [1.2, 0.2, 1.5], [0.08, 0.06, 0.12]);
-      box(data, [0.95, 1.03, 0], [1.75, 0.04, 0.42], white, 0.2);
-      box(data, [0.2, 1.2, 0], [0.08, 0.5, 1.5], [0.6, 0.85, 1], 0.4, 0.92);
-      box(data, [-1.9, 1.5, 0], [0.6, 0.09, 2.1], dark);
-      for (const side of [-1, 1]) {
-        box(data, [-1.85, 1.28, side * 0.7], [0.2, 0.42, 0.1], dark);
-        box(data, [2, 0.72, side * 0.62], [0.12, 0.22, 0.4], [1, 0.95, 0.7], 1);
-        box(data, [-2.02, 0.8, side * 0.62], [0.1, 0.2, 0.44], [1, 0.12, 0.15], 1);
-        box(data, [-2.05, 0.4, side * 0.35], [0.24, 0.18, 0.18], [0.5, 0.5, 0.55]);
-        for (const x of [-1.25, 1.3]) {
-          wheel(data, [x, 0.42, side * 0.95], 0.44, 0.36);
+      const color = rgb(kit.COLORS[index] ?? kit.COLORS[0]);
+      const model = MODELS[index % MODELS.length];
+      const kind = index % MODELS.length;
+      const dark = blend(color, [0.05, 0.02, 0.1], 0.6);
+      const trim = [[1, 1, 1], [1, 0.8, 0.25], [0.12, 0.1, 0.18], [1, 1, 1]][(index >> 2) % 4];
+      const black = [0.06, 0.05, 0.09];
+      const chrome = [0.75, 0.77, 0.85];
+      const paint = -0.9;
+      // A stripe runs over the middle of the paint.
+      hull(data, model.body, (_, j) => (j === 3 || j === 4 ? trim : j > 8 && j < 15 ? dark : color), paint);
+      const tail = model.body[1];
+      const nose = model.body[model.body.length - 2];
+      const seat = model.seat;
+      const top = 0.9 + model.lift;
+      blob(data, [seat - 0.1, top + 0.02, 0], [0.72, 0.2, 0.5], black, 0, 12);
+      if (kind !== 3) {
+        // Fenders; the formula racer has none.
+        for (const [x, side, r, w] of model.wheels) {
+          for (const s of [-1, 1]) {
+            if (kind !== 1 || x < 0) {
+              blob(data, [x, r + 0.2, s * side], [r * 1.18, r * 0.72, w * 0.72], color, paint, 12);
+            }
+          }
         }
-        // The googly eyes are a family tradition.
-        ball(data, [0.16, 1.68, side * 0.24], 0.22, white, 0.3, 8);
-        ball(data, [0.33, 1.7, side * 0.25], 0.11, [0.05, 0.02, 0.08], 0, 6);
       }
-      ball(data, [-0.35, 1.42, 0], 0.62, blend(color, white, 0.25), 0.1, 10);
-      carMeshes.set(index, upload(data));
+      for (const s of [-1, 1]) {
+        blob(data, [nose[0] - 0.05, nose[1] + nose[2] * 0.4, s * nose[3] * 0.72], [0.17, 0.12, 0.17], [1, 0.96, 0.78], 1, 8);
+        blob(data, [tail[0] - 0.02, tail[1] + 0.05, s * tail[3] * 0.7], [0.1, 0.09, 0.2], [1, 0.1, 0.16], 1, 8);
+        skin(data, [-0.32, 0.08].map((x) => Array.from({ length: 8 }, (_, j) => [tail[0] + x, 0.42 + Math.sin((j / 8) * TAU) * 0.12, s * 0.34 + Math.cos((j / 8) * TAU) * 0.12])), chrome, -1);
+        blob(data, [tail[0] - 0.33, 0.42, s * 0.34], [0.02, 0.08, 0.08], [0.02, 0.01, 0.03], 0, 6);
+      }
+      if (kind === 0) {
+        hull(data, [[-2.05, 1.3, 0.03, 0.9], [-1.62, 1.26, 0.04, 0.92]], trim, paint, 8);
+        box(data, [-1.8, 1.12, 0.5], [0.12, 0.3, 0.08], black);
+        box(data, [-1.8, 1.12, -0.5], [0.12, 0.3, 0.08], black);
+        hull(data, [[0.34, 1.02, 0.02, 0.62], [0.12, 1.24, 0.03, 0.56]], [0.55, 0.85, 1], -1, 10);
+      } else if (kind === 1) {
+        box(data, [0.75, 0.98, 0], [0.9, 0.34, 0.5], chrome, -0.9);
+        for (let i = 0; i < 4; i++) {
+          for (const s of [-1, 1]) {
+            skin(data, [[0, 0], [0.16, 0.24], [0.1, 0.5]].map(([out, up]) => Array.from({ length: 6 }, (_, j) => [0.42 + i * 0.22 + Math.cos((j / 6) * TAU) * 0.06 - up * 0.3, 1.02 + up * 0.6, s * (0.26 + out) + Math.sin((j / 6) * TAU) * 0.06])), chrome, -1);
+          }
+        }
+        lathe(data, [0.75, 1.14, 0], [[0.2, 0], [0.3, 0.12], [0.3, 0.24], [0.1, 0.3]], trim, -0.9, 10);
+      } else if (kind === 2) {
+        for (const s of [-1, 1]) {
+          const tube = [[0.5, 0.95], [0.2, 1.75], [-0.9, 1.95], [-1.5, 1.05]];
+          skin(data, tube.map(([x, y]) => Array.from({ length: 6 }, (_, j) => [x + Math.cos((j / 6) * TAU) * 0.055, y + Math.cos((j / 6) * TAU) * 0.055, s * 0.6 + Math.sin((j / 6) * TAU) * 0.055])), trim, -0.8);
+          blob(data, [0.12, 1.95, s * 0.32], [0.1, 0.15, 0.15], [1, 0.95, 0.75], 1, 8);
+        }
+        box(data, [0.2, 1.78, 0], [0.09, 0.09, 1.2], trim, -0.8);
+        box(data, [-0.9, 1.95, 0], [0.09, 0.09, 1.2], trim, -0.8);
+        lathe(data, [-1.72, 1.12, 0], [[0.44, -0.16], [0.52, 0], [0.44, 0.16]], black, 0, 12);
+      } else {
+        hull(data, [[-2.25, 1.3, 0.04, 0.95], [-1.85, 1.24, 0.05, 0.95]], trim, paint, 8);
+        hull(data, [[1.95, 0.3, 0.03, 0.95], [2.35, 0.27, 0.03, 0.95]], color, paint, 8);
+        for (const s of [-1, 1]) {
+          box(data, [-2.05, 1.1, s * 0.93], [0.6, 0.6, 0.05], color, paint);
+          hull(data, [[-1.1, 0.6, 0.08, 0.16], [-0.5, 0.62, 0.22, 0.24], [0.35, 0.58, 0.16, 0.12]].map(([x, y, h, w]) => [x, y, h, w]), black, 0, 8);
+        }
+        box(data, [-2, 0.95, 0], [0.3, 0.6, 0.08], black);
+        blob(data, [-1.1, 1.22, 0], [0.6, 0.24, 0.2], color, paint, 10);
+      }
+      // The driver: suit, arms on the wheel and a helmet with the googly eyes that are a family tradition.
+      const suit = blend(color, [1, 1, 1], 0.3);
+      blob(data, [seat - 0.12, top + 0.28, 0], [0.32, 0.42, 0.42], suit, 0, 10);
+      for (const s of [-1, 1]) {
+        blob(data, [seat + 0.2, top + 0.32, s * 0.33], [0.34, 0.11, 0.11], suit, 0, 8);
+        blob(data, [seat + 0.5, top + 0.32, s * 0.24], [0.11, 0.11, 0.11], [1, 1, 1], 0, 8);
+        blob(data, [seat + 0.36, top + 0.98, s * 0.19], [0.13, 0.17, 0.16], [1, 1, 1], 0.25, 10);
+        blob(data, [seat + 0.46, top + 0.98, s * 0.19], [0.06, 0.09, 0.08], [0.03, 0.02, 0.06], -0.8, 8);
+      }
+      blob(data, [seat + 0.6, top + 0.3, 0], [0.05, 0.2, 0.25], black, 0, 10);
+      blob(data, [seat - 0.05, top + 0.92, 0], [0.5, 0.48, 0.48], (_, j) => (j === 0 || j === 7 || j === 8 || j === 15 ? trim : color), paint, 16);
+      blob(data, [seat + 0.13, top + 0.93, 0], [0.38, 0.26, 0.42], black, -1, 12);
+
+      const wheels = model.wheels.flatMap(([x, side, r, w]) => {
+        const mesh = [];
+        lathe(mesh, [0, 0, 0], [[r * 0.62, -w / 2], [r * 0.92, -w / 2], [r, -w * 0.32], [r, w * 0.32], [r * 0.92, w / 2], [r * 0.62, w / 2]], [0.08, 0.075, 0.1], 0, 16, 'z');
+        lathe(mesh, [0, 0, 0], [[0, -w * 0.4], [r * 0.64, -w * 0.42], [r * 0.64, w * 0.42], [0, w * 0.4]], (_, j) => (j % 4 === 0 ? [0.12, 0.11, 0.16] : chrome), -0.9, 16, 'z');
+        blob(mesh, [0, 0, 0], [r * 0.2, r * 0.2, w * 0.56], trim, -0.7, 8);
+        const buffer = upload(mesh);
+        return [-1, 1].map((s) => ({ mesh: buffer, x, r, side: s * side, front: x > 0 }));
+      });
+      carMeshes.set(index, { body: upload(data), wheels });
     }
     return carMeshes.get(index);
   }
@@ -595,41 +887,128 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
   }
 
   let solid = null;
+  let depth = null;
   let sky = null;
   let shapes = null;
+  /* Shadows of the surroundings as seen from the sun; missing on browsers without depth textures */
+  let shadows = null;
+
+  /* Tire marks: a ring of quads that is overwritten from the oldest on */
+  const skids = { limit: 420, next: 0, used: 0, dirty: false, mesh: null, data: null, last: new Map() };
+
+  function setUpShadows() {
+    if (!gl.getExtension('WEBGL_depth_texture')) {
+      return;
+    }
+    const size = kit.touch ? 1024 : 2048;
+    const texture = (format, type) => {
+      const result = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, result);
+      gl.texImage2D(gl.TEXTURE_2D, 0, format, size, size, 0, format, type, null);
+      for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) {
+        gl.texParameteri(gl.TEXTURE_2D, name, value);
+      }
+      return result;
+    };
+    const color = texture(gl.RGBA, gl.UNSIGNED_BYTE);
+    const map = texture(gl.DEPTH_COMPONENT, gl.UNSIGNED_INT);
+    const target = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, map, 0);
+    const works = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, map);
+    shadows = works ? { size, target, matrix: IDENTITY } : null;
+  }
 
   function setUpGl() {
     solid = program(`
       attribute vec3 position; attribute vec3 normal; attribute vec3 color; attribute float glow;
-      uniform mat4 view; uniform mat4 model; uniform vec3 eye; uniform vec3 sun; uniform float light; uniform float haze;
-      varying vec3 shade; varying float fog;
+      uniform mat4 view; uniform mat4 model; uniform mat4 sunView;
+      varying vec3 world; varying vec3 facing; varying vec3 tint; varying float shine; varying vec3 lamp;
       void main() {
         vec4 p = model * vec4(position, 1.0);
-        vec3 n = normalize(mat3(model) * normal);
-        float lit = light * (0.62 + 0.55 * max(dot(n, sun), 0.0) + 0.12 * n.y);
-        shade = color * mix(lit, 1.0, glow);
-        float d = distance(p.xyz, eye) * haze;
-        fog = (1.0 - exp(-d * d)) * (1.0 - glow * 0.35);
+        world = p.xyz;
+        facing = mat3(model) * normal;
+        tint = color;
+        shine = glow;
+        lamp = (sunView * vec4(p.xyz + normalize(facing) * 0.06, 1.0)).xyz * 0.5 + 0.5;
         gl_Position = view * p;
       }`, `
+      precision highp float;
+      varying vec3 world; varying vec3 facing; varying vec3 tint; varying float shine; varying vec3 lamp;
+      uniform vec3 fogColor; uniform vec3 top; uniform vec3 bounce; uniform vec3 sunColor; uniform vec3 eye; uniform vec3 sun;
+      uniform float alpha; uniform float light; uniform float haze; uniform float shaded;
+      uniform sampler2D map;
+      float seen(vec2 offset) { return step(lamp.z - 0.0012, texture2D(map, lamp.xy + offset * shaded).r); }
+      void main() {
+        vec3 n = normalize(facing);
+        vec3 ray = normalize(world - eye);
+        float glow = max(shine, 0.0);
+        float gloss = max(-shine, 0.0);
+        float open = 1.0;
+        if (shaded > 0.0 && lamp.x > 0.0 && lamp.x < 1.0 && lamp.y > 0.0 && lamp.y < 1.0 && lamp.z < 1.0) {
+          open = (seen(vec2(-0.7, -0.3)) + seen(vec2(0.3, -0.7)) + seen(vec2(0.7, 0.3)) + seen(vec2(-0.3, 0.7))) * 0.25;
+          vec2 rim = abs(lamp.xy - 0.5) * 2.0;
+          open = mix(open, 1.0, smoothstep(0.8, 1.0, max(rim.x, rim.y)));
+        }
+        vec3 heaven = mix(fogColor, top, 0.45) * 0.55 + 0.42;
+        vec3 ambient = mix(bounce * 0.45 + 0.1, heaven, n.y * 0.5 + 0.5);
+        float direct = max(dot(n, sun), 0.0) * open;
+        vec3 shade = tint * light * (ambient * 0.72 + (sunColor * 0.6 + 0.4) * direct * 0.72);
+        if (gloss > 0.0) {
+          vec3 mirror = reflect(ray, n);
+          vec3 around = mix(mix(bounce * 0.35, fogColor, smoothstep(-0.25, 0.05, mirror.y)), top * 0.8 + 0.2, smoothstep(0.05, 0.7, mirror.y));
+          float edge = pow(1.0 - max(dot(-ray, n), 0.0), 3.0);
+          shade = mix(shade, around, gloss * (0.1 + 0.55 * edge));
+          shade += sunColor * open * gloss * (pow(max(dot(mirror, sun), 0.0), 70.0) * 0.9 + pow(max(dot(mirror, sun), 0.0), 9.0) * 0.12);
+        }
+        shade = mix(shade, tint * 1.08, glow);
+        float d = distance(world, eye) * haze;
+        float fog = (1.0 - exp(-d * d)) * (1.0 - glow * 0.35);
+        vec3 mist = mix(fogColor, sunColor, pow(max(dot(ray, sun), 0.0), 6.0) * 0.4);
+        gl_FragColor = vec4(mix(shade, mist, fog), alpha);
+      }`);
+    depth = program(`
+      attribute vec3 position; uniform mat4 view; uniform mat4 model;
+      void main() { gl_Position = view * model * vec4(position, 1.0); }`, `
       precision mediump float;
-      varying vec3 shade; varying float fog;
-      uniform vec3 fogColor; uniform float alpha;
-      void main() { gl_FragColor = vec4(mix(shade, fogColor, fog), alpha); }`);
+      void main() { gl_FragColor = vec4(1.0); }`);
     sky = program(`
       attribute vec2 position; varying vec2 screen;
       void main() { screen = position; gl_Position = vec4(position, 0.9999, 1.0); }`, `
       precision highp float;
       varying vec2 screen;
       uniform vec3 forward; uniform vec3 right; uniform vec3 up; uniform vec3 top; uniform vec3 horizon; uniform vec3 sunColor; uniform vec3 sun;
+      uniform float night; uniform float time;
+      float random(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+      float noise(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(random(i), random(i + vec2(1.0, 0.0)), f.x), mix(random(i + vec2(0.0, 1.0)), random(i + 1.0), f.x), f.y);
+      }
       void main() {
         vec3 ray = normalize(forward + right * screen.x + up * screen.y);
         float h = clamp(ray.y * 1.9, 0.0, 1.0);
         vec3 color = mix(horizon, top, pow(h, 0.6));
         float d = distance(ray, sun);
-        color += sunColor * 0.35 * exp(-d * 3.5);
+        color += sunColor * 0.4 * exp(-d * 3.2);
         float stripe = step(0.35, fract((ray.y - sun.y) * 42.0)) + step(0.03, ray.y - sun.y);
-        color = mix(color, sunColor, (1.0 - smoothstep(0.17, 0.176, d)) * min(1.0, stripe));
+        color = mix(color, sunColor, (1.0 - smoothstep(0.17, 0.176, d)) * min(1.0, stripe) * night);
+        color += sunColor * (1.0 - smoothstep(0.05, 0.075, d)) * (1.0 - night);
+        if (ray.y > 0.015) {
+          vec2 plane = ray.xz / (ray.y + 0.12);
+          if (night > 0.5) {
+            vec2 cell = floor(ray.xz / (ray.y + 0.6) * 230.0);
+            float star = random(cell);
+            color += step(0.9925, star) * (0.5 + 0.5 * sin(time * 2.0 + star * 900.0)) * h;
+          }
+          vec2 drift = plane * 1.5 + time * 0.012;
+          float cloud = noise(drift) * 0.55 + noise(drift * 2.3 + 7.0) * 0.28 + noise(drift * 5.1) * 0.17;
+          float cover = smoothstep(0.52, 0.8, cloud) * smoothstep(0.015, 0.2, ray.y);
+          vec3 fluff = mix(mix(vec3(1.0), sunColor, 0.25), mix(horizon, top, 0.55) * 1.15, night);
+          color = mix(color, fluff, cover * mix(0.85, 0.45, night));
+        }
         gl_FragColor = vec4(color, 1.0);
       }`);
     const screen = gl.createBuffer();
@@ -649,30 +1028,62 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     };
     shapes = {
       screen,
-      shadow: make((data) => flat(data, 2.5, 1.35, [0, 0, 0], 0)),
+      shadow: make((data) => flat(data, 2.4, 1.3, [0, 0, 0], 0)),
       oil: make((data) => {
-        flat(data, 1.9, 1.7, [0.05, 0.02, 0.09], 0.6);
-        flat(data, 1.2, 1, [0.35, 0.15, 0.6], 0.8, 0.02);
-        flat(data, 0.5, 0.4, [0.2, 0.7, 0.75], 0.9, 0.04);
+        flat(data, 1.9, 1.7, [0.05, 0.02, 0.09], -0.9);
+        flat(data, 1.2, 1, [0.35, 0.15, 0.6], -1, 0.02);
+        flat(data, 0.5, 0.4, [0.2, 0.7, 0.75], -1, 0.04);
       }),
       crate: make((data) => {
-        box(data, [0, 0, 0], [1.5, 1.5, 1.5], [1, 0.72, 0.15], 0.55);
+        hull(data, [[-0.8, 0, 0.6, 0.6], [-0.72, 0, 0.76, 0.76], [0, 0, 0.8, 0.8], [0.72, 0, 0.76, 0.76], [0.8, 0, 0.6, 0.6]],
+          (_, j) => rgb(['#ff5a8a', '#ffb02f', '#ffe45a', '#5ae0a0', '#5ab4ff', '#b48cff', '#ff5a8a', '#ffb02f'][j >> 1]), -1, 16);
         for (const axis of [0, 1, 2]) {
-          const size = [0.42, 0.42, 0.42];
-          size[axis] = 1.62;
+          const size = [0.4, 0.4, 0.4];
+          size[axis] = 1.72;
           box(data, [0, 0, 0], size, [1, 1, 1], 0.95);
         }
       }),
       rocket: make((data) => {
-        box(data, [0, 0, 0], [1.7, 0.5, 0.5], [0.95, 0.95, 1], 0.3);
-        box(data, [1.05, 0, 0], [0.5, 0.36, 0.36], [1, 0.2, 0.25], 0.5);
-        box(data, [-0.8, 0, 0], [0.5, 0.12, 1.3], [1, 0.2, 0.25], 0.3);
-        box(data, [-0.8, 0, 0], [0.5, 1.3, 0.12], [1, 0.2, 0.25], 0.3);
-        ball(data, [-1.3, 0, 0], 0.4, [1, 0.75, 0.2], 1, 6);
+        skin(data, [[-1, 0.2], [-0.8, 0.3], [0.5, 0.32], [1, 0.2], [1.35, 0]].map(([x, r]) => Array.from({ length: 12 }, (_, j) => [x, Math.sin((j / 12) * TAU) * r, Math.cos((j / 12) * TAU) * r])),
+          (ring) => (ring > 1 ? [1, 0.2, 0.28] : [0.95, 0.95, 1]), -0.8);
+        box(data, [-0.75, 0, 0], [0.5, 0.08, 1.3], [1, 0.2, 0.28], -0.6);
+        box(data, [-0.75, 0, 0], [0.5, 1.3, 0.08], [1, 0.2, 0.28], -0.6);
+        blob(data, [-1.25, 0, 0], [0.5, 0.26, 0.26], [1, 0.75, 0.2], 1, 8);
+      }),
+      flame: make((data) => {
+        blob(data, [-0.55, 0, 0], [0.75, 0.17, 0.17], [1, 0.45, 0.12], 1, 8);
+        blob(data, [-0.3, 0, 0], [0.42, 0.11, 0.11], [1, 0.95, 0.7], 1, 8);
       }),
     };
+    skids.data = new Float32Array(skids.limit * 60);
+    skids.mesh = { buffer: gl.createBuffer(), count: 0 };
+    gl.bindBuffer(gl.ARRAY_BUFFER, skids.mesh.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, skids.data, gl.DYNAMIC_DRAW);
+    setUpShadows();
     gl.enable(gl.DEPTH_TEST);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Adds a piece of tire mark between the last and the current place of a wheel. */
+  function skid(key, dist, d) {
+    const last = skids.last.get(key);
+    if (last && Math.abs(dist - last.dist) < 0.8) {
+      return;
+    }
+    skids.last.set(key, { dist, d });
+    if (!last || Math.abs(dist - last.dist) > 5) {
+      return;
+    }
+    const corner = (at, side) => {
+      const p = locate(at.dist, at.d + side * 0.17, 0.045);
+      return [p.x, p.y, p.z];
+    };
+    const quadData = [];
+    quad(quadData, corner(last, -1), corner(last, 1), corner({ dist, d }, 1), corner({ dist, d }, -1), [0.05, 0.04, 0.07]);
+    skids.data.set(quadData, skids.next * 60);
+    skids.next = (skids.next + 1) % skids.limit;
+    skids.used = Math.min(skids.limit, skids.used + 1);
+    skids.dirty = true;
   }
 
   const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -688,6 +1099,58 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     gl.uniformMatrix4fv(uniforms.model, false, model);
     gl.uniform1f(uniforms.alpha, alpha);
     gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  function drawDepth(mesh, model) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    const location = gl.getAttribLocation(depth.program, 'position');
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 40, 0);
+    gl.uniformMatrix4fv(depth.uniforms.model, false, model);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  /** Matrices of the body and the four wheels of a car. */
+  function carParts(car) {
+    const mesh = carMesh(kit.roster.get(car.id)?.color ?? 9);
+    const { look } = car;
+    const body = multiply(place([car.spot.x, car.spot.y + look.hop, car.spot.z], car.heading, car.spot.pitch + look.dive, car.scale),
+      place([0, 0, 0], 0, 0, 1));
+    // Lean out of the curve around the long axis.
+    const c = Math.cos(look.lean);
+    const s = Math.sin(look.lean);
+    const leaning = multiply(body, new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]));
+    const parts = [[mesh.body, leaning]];
+    const root = place([car.spot.x, car.spot.y, car.spot.z], car.heading, car.spot.pitch, car.scale);
+    for (const wheel of mesh.wheels) {
+      const turn = wheel.front ? look.steer * 0.45 : 0;
+      parts.push([wheel.mesh, multiply(multiply(root, place([wheel.x, wheel.r, wheel.side], turn)), place([0, 0, 0], 0, -look.roll / wheel.r))]);
+    }
+    return parts;
+  }
+
+  /** Renders everything that casts shadows around the camera as seen from the sun. */
+  function renderShadows(center, sun, parts) {
+    const reach = 46;
+    const side = normalize(cross([0, 1, 0], sun));
+    const upward = cross(sun, side);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // Moving in whole texels keeps the edges from flickering.
+    const grain = (reach * 2) / shadows.size;
+    const [u, v] = [side, upward].map((axis) => Math.round(dot(center, axis) / grain) * grain);
+    const w = dot(center, sun);
+    shadows.matrix = new Float32Array([
+      side[0] / reach, upward[0] / reach, -sun[0] / 120, 0, side[1] / reach, upward[1] / reach, -sun[1] / 120, 0,
+      side[2] / reach, upward[2] / reach, -sun[2] / 120, 0, -u / reach, -v / reach, w / 120, 1,
+    ]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadows.target);
+    gl.viewport(0, 0, shadows.size, shadows.size);
+    gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
+    gl.useProgram(depth.program);
+    gl.uniformMatrix4fv(depth.uniforms.view, false, shadows.matrix);
+    drawDepth(world.scene, IDENTITY);
+    parts.forEach(([mesh, model]) => drawDepth(mesh, model));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   /* ---------- Frame ---------- */
@@ -734,13 +1197,33 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     };
   }
 
-  function puff(position, color, count, speed, size) {
+  const SPARKS = ['#ffffff', '#5ad1ff', '#ffb02f', '#ff5ad1'];
+
+  function puff(position, color, count, speed, size, spark = false) {
     for (let i = 0; i < count && particles.length < 260; i++) {
       particles.push({
-        x: position.x, y: position.y + 0.6, z: position.z, color, size: size * (0.5 + Math.random()),
+        x: position.x, y: position.y + 0.6, z: position.z, color, spark, size: size * (0.5 + Math.random()),
         vx: (Math.random() - 0.5) * speed, vy: Math.random() * speed * 0.7, vz: (Math.random() - 0.5) * speed, age: 0, life: 0.3 + Math.random() * 0.5,
       });
     }
+  }
+
+  const clouds = new Map();
+  /** Soft round sprite for smoke and dust. */
+  function cloud(color) {
+    if (!clouds.has(color)) {
+      const sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 64;
+      const pen = sprite.getContext('2d');
+      const fade = pen.createRadialGradient(32, 32, 2, 32, 32, 32);
+      fade.addColorStop(0, `${color}dd`);
+      fade.addColorStop(0.5, `${color}66`);
+      fade.addColorStop(1, `${color}00`);
+      pen.fillStyle = fade;
+      pen.fillRect(0, 0, 64, 64);
+      clouds.set(color, sprite);
+    }
+    return clouds.get(color);
   }
 
   function handleEvent([type, a, b], snap) {
@@ -761,6 +1244,8 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     } else if (type === 'pad' && mine) {
       kit.play('turbo');
       kit.vibrate(30);
+    } else if (type === 'mini' && !mine) {
+      puff(spot, SPARKS[b], 10, 8, 0.2, true);
     } else if (type === 'item' && mine) {
       kit.play('item');
     } else if (type === 'spin') {
@@ -774,12 +1259,12 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       }
       kit.feed(b === a ? `${nameOf(a)} rutscht auf eigenem Öl aus` : `${nameOf(b)} legt ${nameOf(a)} quer`);
     } else if (type === 'bump' && (mine || b === kit.myId)) {
-      puff(spot, '#ffcf3a', 8, 9, 0.25);
+      puff(spot, '#ffcf3a', 12, 12, 0.14, true);
       kit.play('bump');
       kit.vibrate(25);
       shake = Math.max(shake, 0.4);
     } else if (type === 'wall') {
-      puff(spot, '#ffcf3a', 12, 10, 0.25);
+      puff(spot, '#ffcf3a', 18, 14, 0.14, true);
       if (mine) {
         kit.play('bump');
         kit.vibrate(40);
@@ -831,8 +1316,8 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     if (snap.ph === 'ready') {
       kit.banner(theme.name, `Rennen ${info.race} von ${info.races}, ${info.laps} Runden`);
       kit.count(snap.pt <= 3 ? String(Math.max(1, Math.ceil(snap.pt))) : '');
-      kit.hint(gyro.active ? 'Handy kippen wie ein Lenkrad. Links halten = Bremse, rechts tippen = Item'
-        : kit.touch ? 'Links wischen = lenken, rechts tippen = Item' : 'A/D = lenken, S = Bremse, Leertaste = Item');
+      kit.hint(gyro.active ? 'Handy kippen = lenken. Links halten und lenken = Drift, loslassen = Turbo. Rechts tippen = Item'
+        : kit.touch ? 'Links wischen = lenken. „Drift“ halten und lenken, loslassen = Turbo. Rechts tippen = Item' : 'A/D = lenken. Umschalt halten und lenken = Drift, loslassen = Turbo. Leertaste = Item');
       return;
     }
     kit.count(snap.ph === 'race' && now < goUntil ? 'LOS!' : '');
@@ -862,6 +1347,21 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       engine.low.connect(engine.filter);
       engine.filter.connect(engine.gain);
       engine.gain.connect(audio.master);
+      const noise = audio.ctx.createBufferSource();
+      noise.buffer = audio.ctx.createBuffer(1, audio.ctx.sampleRate, audio.ctx.sampleRate);
+      noise.buffer.getChannelData(0).forEach((_, i, samples) => {
+        samples[i] = Math.random() * 2 - 1;
+      });
+      noise.loop = true;
+      engine.squeal = audio.ctx.createBiquadFilter();
+      engine.squeal.type = 'bandpass';
+      engine.squeal.Q.value = 9;
+      engine.slide = audio.ctx.createGain();
+      engine.slide.gain.value = 0;
+      noise.connect(engine.squeal);
+      engine.squeal.connect(engine.slide);
+      engine.slide.connect(audio.master);
+      noise.start();
       engine.osc.start();
       engine.low.start();
     }
@@ -872,12 +1372,15 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     engine.osc.frequency.setTargetAtTime(pitch, at, 0.04);
     engine.low.frequency.setTargetAtTime(pitch / 2, at, 0.04);
     engine.filter.frequency.setTargetAtTime(300 + v * 28, at, 0.05);
+    const slides = me && racing && !document.hidden && me.drift;
+    engine.squeal.frequency.setTargetAtTime(900 + v * 14 + (me?.charge ?? 0) * 190, at, 0.05);
+    engine.slide.gain.setTargetAtTime(slides ? 0.3 : 0, at, 0.05);
     engine.gain.gain.setTargetAtTime(me && racing && !document.hidden ? 0.055 : 0, at, 0.1);
   }
 
   function moveCamera(target, snap, dt, time) {
     const road = track.at(target.dist);
-    let yaw = road.heading + target.psi * 0.6 + road.curve * 5;
+    let yaw = road.heading + target.psi * 0.45 + road.curve * 6 + (target.look?.drift ?? 0) * 0.1;
     let distance = 8.4;
     let lift = 3.5;
     if (snap.ph === 'ready' && snap.pt > 2) {
@@ -912,7 +1415,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     const r = flatRight.map((v, i) => v * c - flatUp[i] * s);
     const u = flatUp.map((v, i) => v * c + flatRight[i] * s);
     const aspect = width / height;
-    camera.tan = Math.max(0.58, 0.5 / aspect) * (1 + camera.wide * 0.16);
+    camera.tan = Math.max(0.58, 0.5 / aspect) * (1 + camera.wide * 0.16 + Math.min(0.1, (target.v ?? 0) * 0.002));
     const near = 0.4;
     const far = 900;
     const projection = new Float32Array([
@@ -927,6 +1430,13 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
   }
 
   function renderWorld(axes, cars, snap, objects, time) {
+    const sunLight = normalize([0.62, 0.62, 0.42]);
+    const bodies = cars.map(carParts);
+    const cast = shadows && net.maxRatio > 1;
+    if (cast) {
+      const center = [camera.x + axes.f[0] * 30, camera.y - 4, camera.z + axes.f[2] * 30];
+      renderShadows(center, sunLight, bodies.flat());
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
     const sunDirection = normalize([0.75, 0.16, 0.5]);
@@ -944,6 +1454,8 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     gl.uniform3fv(sky.uniforms.horizon, rgb(theme.horizon));
     gl.uniform3fv(sky.uniforms.sunColor, rgb(theme.sun));
     gl.uniform3fv(sky.uniforms.sun, sunDirection);
+    gl.uniform1f(sky.uniforms.night, theme.night);
+    gl.uniform1f(sky.uniforms.time, time % 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);
 
@@ -951,13 +1463,19 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     const { uniforms } = solid;
     gl.uniformMatrix4fv(uniforms.view, false, camera.matrix);
     gl.uniform3f(uniforms.eye, camera.x, camera.y, camera.z);
-    gl.uniform3fv(uniforms.sun, normalize([0.5, 0.75, 0.3]));
+    gl.uniform3fv(uniforms.sun, sunLight);
+    gl.uniform3fv(uniforms.sunColor, rgb(theme.sun));
+    gl.uniform3fv(uniforms.top, rgb(theme.top));
+    gl.uniform3fv(uniforms.bounce, rgb(theme.ground));
+    gl.uniformMatrix4fv(uniforms.sunView, false, shadows ? shadows.matrix : IDENTITY);
+    gl.uniform1f(uniforms.shaded, cast ? 1 / shadows.size : 0);
     gl.uniform3fv(uniforms.fogColor, rgb(theme.horizon));
     gl.uniform1f(uniforms.light, theme.light);
     gl.uniform1f(uniforms.haze, 0);
     draw(world.hills, IDENTITY);
     gl.uniform1f(uniforms.haze, 0.0042);
     draw(world.land, IDENTITY);
+    draw(world.scene, IDENTITY);
 
     const gone = new Set(snap.x);
     kit.info.boxes.forEach(([dist, d], i) => {
@@ -977,14 +1495,76 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     }
     gl.enable(gl.BLEND);
     gl.depthMask(false);
+    if (skids.used > 0) {
+      if (skids.dirty) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, skids.mesh.buffer);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, skids.data);
+        skids.dirty = false;
+      }
+      skids.mesh.count = skids.used * 6;
+      draw(skids.mesh, IDENTITY, 0.42);
+    }
     for (const car of cars) {
-      draw(shapes.shadow, place([car.spot.x, car.spot.y + 0.05, car.spot.z], car.heading, car.spot.pitch, car.scale), 0.4);
+      draw(shapes.shadow, place([car.spot.x, car.spot.y + 0.05, car.spot.z], car.heading, car.spot.pitch, car.scale), cast ? 0.25 : 0.45);
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    for (const car of cars) {
-      const hop = Math.abs(Math.sin(time * 21 + car.id)) * 0.035 * Math.min(1, car.v / 20);
-      draw(carMesh(kit.roster.get(car.id)?.color ?? 9), place([car.spot.x, car.spot.y + hop, car.spot.z], car.heading, car.spot.pitch, car.scale));
+    bodies.forEach((parts, i) => {
+      parts.forEach(([mesh, model]) => draw(mesh, model));
+      if (cars[i].flags & 1) {
+        for (const side of [-1, 1]) {
+          draw(shapes.flame, multiply(parts[0][1], place([-2.2, 0.42, side * 0.34], 0, 0, 0.8 + Math.random() * 0.7)));
+        }
+      }
+    });
+  }
+
+  const looks = new Map();
+  /** Adds everything about a car that is only for show: lean, wheels, drift angle, sparks and tire marks. */
+  function dress(car, shown, dt, time) {
+    if (!looks.has(car.id)) {
+      looks.set(car.id, { drift: 0, lean: 0, steer: 0, roll: 0, hop: 0, dive: 0, v: car.v, stage: 0 });
+    }
+    const look = looks.get(car.id);
+    const mine = car.id === kit.myId && own.state;
+    if (!mine) {
+      car.drift = Math.sign(shown);
+    }
+    const stage = mine ? (car.charge > 2.3 ? 3 : car.charge > 1.4 ? 2 : car.charge > 0.65 ? 1 : 0) : Math.max(0, Math.abs(shown) - 1);
+    if (mine && stage > look.stage) {
+      kit.play('charge');
+      kit.vibrate(12);
+    }
+    look.stage = stage;
+    const ease = (rate) => Math.min(1, dt * rate);
+    const wanted = mine ? steer : Math.max(-1, Math.min(1, car.psi * 2));
+    look.drift += ((car.drift ?? 0) * 0.42 - look.drift) * ease(9);
+    look.steer += ((car.drift ? -car.drift * 0.5 : wanted) - look.steer) * ease(14);
+    look.lean += (wanted * 0.05 * Math.min(1, car.v / 20) + (car.drift ?? 0) * 0.07 - look.lean) * ease(8);
+    look.dive += (Math.max(-0.05, Math.min(0.05, (car.v - look.v) * 0.05)) - look.dive) * ease(7);
+    look.v = car.v;
+    look.roll = (look.roll + car.v * dt) % 1000;
+    look.hop = Math.abs(Math.sin(time * 21 + car.id)) * 0.03 * Math.min(1, car.v / 20);
+    car.look = look;
+    car.stage = stage;
+    const turned = car.psi + look.drift;
+    car.heading = car.spot.heading + turned + car.spin * 11.42;
+    for (const side of [-1, 1]) {
+      const key = `${car.id}${side}`;
+      if ((car.drift || car.spin > 0.2) && car.v > 8) {
+        const dist = car.dist - 1.3 * Math.cos(turned) - side * 0.95 * Math.sin(turned);
+        const d = car.d - 1.3 * Math.sin(turned) + side * 0.95 * Math.cos(turned);
+        skid(key, dist, d);
+        if (Math.random() < dt * 45) {
+          const spot = locate(dist, d);
+          if (stage > 0) {
+            puff({ x: spot.x, y: spot.y - 0.45, z: spot.z }, SPARKS[stage], 1, 9, 0.14, true);
+          }
+          puff({ x: spot.x, y: spot.y - 0.4, z: spot.z }, '#e8e2f0', 1, 2, 0.32);
+        }
+      } else {
+        skids.last.delete(key);
+      }
     }
   }
 
@@ -1004,10 +1584,21 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       const at = project(p.x, p.y, p.z);
       if (at) {
         ctx.globalAlpha = 1 - p.age / p.life;
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(at.x, at.y, Math.min(60, p.size * at.size), 0, TAU);
-        ctx.fill();
+        const size = Math.min(90, p.size * at.size * (p.spark ? 1 : 1.6 + p.age * 2));
+        if (p.spark) {
+          const tail = project(p.x - p.vx * 0.05, p.y - p.vy * 0.05, p.z - p.vz * 0.05) ?? at;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = Math.max(1.5, size * 0.5);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(tail.x, tail.y);
+          ctx.lineTo(at.x, at.y);
+          ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over';
+        } else {
+          ctx.drawImage(cloud(p.color), at.x - size, at.y - size, size * 2, size * 2);
+        }
       }
     }
     ctx.globalAlpha = 1;
@@ -1027,7 +1618,7 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
         ctx.fill();
         ctx.stroke();
       }
-      if (car.id !== kit.myId && at.size > 5) {
+      if (car.id !== kit.myId && at.size > 9) {
         const size = Math.max(11, Math.min(20, at.size * 0.6));
         const y = at.y - at.size * 1.7 * car.scale;
         ctx.font = `700 ${size}px Bahnschrift, "Segoe UI", Roboto, sans-serif`;
@@ -1085,26 +1676,33 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       ctx.stroke();
     }
 
-    // Steering gauge with the speed.
-    const y = height - 26;
-    ctx.fillStyle = 'rgba(26,13,40,.7)';
-    ctx.fillRect(width / 2 - 70, y, 140, 8);
-    ctx.fillStyle = me.flags & 2 ? '#ff5454' : '#ffcf3a';
-    ctx.fillRect(width / 2 + Math.min(0, steer * 70), y, Math.abs(steer * 70), 8);
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(width / 2 - 1.5, y - 3, 3, 14);
-    ctx.font = '700 17px Bahnschrift, "Segoe UI", Roboto, sans-serif';
-    ctx.strokeStyle = 'rgba(21,10,34,.8)';
-    ctx.lineWidth = 4;
-    const speed = `${Math.round(me.v * 4.2)} km/h`;
-    ctx.strokeText(speed, width / 2, y - 10);
-    ctx.fillText(speed, width / 2, y - 10);
+    // Speed with the charge of the drift below.
+    const y = height - 30;
+    ctx.fillStyle = 'rgba(26,13,40,.72)';
+    ctx.beginPath();
+    ctx.roundRect(width / 2 - 78, y - 30, 156, 48, 16);
+    ctx.fill();
+    ctx.font = '800 24px Bahnschrift, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = me.flags & 1 ? '#ffcf3a' : '#fff';
+    ctx.fillText(`${Math.round(me.v * 4.2)}`, width / 2 - 14, y - 6);
+    ctx.font = '700 12px Bahnschrift, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#d9cfe6';
+    ctx.fillText('km/h', width / 2 + 32, y - 6);
+    const steps = [0, 0.65, 1.4, 2.3];
+    for (let i = 0; i < 3; i++) {
+      const full = me.drift ? Math.max(0, Math.min(1, ((me.charge ?? 0) - steps[i]) / (steps[i + 1] - steps[i]))) : 0;
+      const x = width / 2 - 66 + i * 45;
+      ctx.fillStyle = 'rgba(255,255,255,.16)';
+      ctx.fillRect(x, y + 3, 42, 7);
+      ctx.fillStyle = SPARKS[i + 1];
+      ctx.fillRect(x, y + 3, 42 * full, 7);
+    }
     if (thumb.pointer !== null) {
       ctx.fillStyle = 'rgba(255,255,255,.15)';
       ctx.fillRect(thumb.x0 - 75, height * 0.62, 150, 14);
       ctx.fillStyle = 'rgba(255,255,255,.75)';
       ctx.beginPath();
-      ctx.arc(thumb.x0 + thumb.value * 65, height * 0.62 + 7, 21, 0, TAU);
+      ctx.arc(thumb.x0 + thumb.value * 55, height * 0.62 + 7, 21, 0, TAU);
       ctx.fill();
     }
   }
@@ -1130,6 +1728,12 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
     own.advance(now, dt, (state, step) => {
       state.brake = braking;
       motion.moveCar(state, track.at(state.dist), steer, state.top ?? 38, step);
+      if (state.release) {
+        // The boost comes from the server, but the reward has to be instant.
+        kit.play('mini');
+        kit.vibrate(20 * state.release);
+        state.boost = 1;
+      }
     });
     const lag = b.ph === 'race' ? net.lag() : 0;
     const cars = b.p.map((q) => {
@@ -1138,15 +1742,15 @@ export function runRace(createKit, createNetcode, motion, buildTrack) {
       const mix = (i) => p[i] + (q[i] - p[i]) * t;
       const car = { id: q[0], dist: mix(1), d: mix(2), psi: mix(3), v: mix(4), flags: q[5], item: q[6], spin: q[7], place: q[8] };
       if (car.id === kit.myId && own.state) {
-        const { dist, d, psi, v } = own.state;
-        Object.assign(car, { dist, d, psi, v });
+        const { dist, d, psi, v, drift, charge } = own.state;
+        Object.assign(car, { dist, d, psi, v, drift, charge });
       } else {
         // Show rivals where they are now, not where the delayed data has them.
         car.dist += car.v * Math.cos(car.psi) * lag;
         car.d = Math.max(-10.5, Math.min(10.5, car.d + car.v * Math.sin(car.psi) * lag * 0.6));
       }
       car.spot = locate(car.dist, car.d);
-      car.heading = car.spot.heading + car.psi + car.spin * 11.42;
+      dress(car, q[10] ?? 0, dt, time);
       car.scale = car.flags & 16 ? 0.55 : 1;
       if (car.flags & 1) {
         puff({ x: car.spot.x - Math.cos(car.heading) * 2.3, y: car.spot.y, z: car.spot.z - Math.sin(car.heading) * 2.3 }, Math.random() < 0.5 ? '#ff7a2f' : '#ffcf3a', 1, 3, 0.35);

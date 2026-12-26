@@ -8,7 +8,7 @@ export const racePage = gamePage({
   shadow: '#9c2f10',
   tag: 'Autorennen, bei dem dein Handy das Lenkrad ist.',
   button: 'Losfahren',
-  help: 'Gas gibt das Auto selbst. Handy: kippen = lenken, rechts tippen = Item, links halten = Bremse<br>PC: A/D oder Pfeile = lenken, Leertaste = Item, S = Bremse',
+  help: 'Gas gibt das Auto selbst. Handy: kippen = lenken, rechts tippen = Item, links halten und lenken = Drift<br>PC: A/D oder Pfeile = lenken, Umschalt halten und lenken = Drift, Leertaste = Item, S = Bremse<br>Drift loslassen = Turbo. Je länger, desto stärker: blau, orange, pink',
   css: `:root { --night: #150a22; --card: rgba(26, 13, 40, .8); }
 body { background: transparent; }
 #world { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; }
@@ -27,13 +27,13 @@ body { background: transparent; }
 #itemButton.full { border-color: var(--item); background: #150a22; animation: pop .3s cubic-bezier(.2, 1.9, .4, 1); box-shadow: 0 0 26px var(--item); }
 #itemButton svg { width: 52px; height: 52px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #brakeButton { left: max(20px, env(safe-area-inset-left)); }
-.thumb #brakeButton { left: auto; right: calc(max(20px, env(safe-area-inset-right)) + 108px); width: 72px; height: 72px; }
-#hint { bottom: 60px; }
+.thumb #brakeButton { left: auto; right: calc(max(20px, env(safe-area-inset-right)) + 108px); width: 84px; height: 84px; }
+#hint { bottom: 92px; }
 #banner { top: 24%; }
 @media (max-width: 620px) { #race { top: 62px; } #banner { top: 200px; } }
 @media (max-height: 560px) { #banner { top: 23%; } h1 { font-size: 46px; } #gyro { margin-top: 10px; padding: 10px; } #gyro a { padding: 10px; } .overlay { place-items: start center; } }`,
   extra: `<canvas id="world"></canvas>
 <div id="race" hidden><div id="place" class="big"></div><div id="lap"></div></div>
-<button id="brakeButton" class="pad" hidden>Bremse</button>
+<button id="brakeButton" class="pad" hidden>Drift</button>
 <button id="itemButton" class="pad" hidden aria-label="Item benutzen"></button>`,
 });

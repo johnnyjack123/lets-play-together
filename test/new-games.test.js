@@ -3,6 +3,7 @@ import { X509Certificate } from 'node:crypto';
 import { test } from 'node:test';
 import { createSecureContext } from 'node:tls';
 import { createCertificate } from '../src/cert.js';
+import { moveCar } from '../src/motion.js';
 import { RaceGame } from '../src/race-game.js';
 import { DigGame } from '../src/dig-game.js';
 import { TREE, sumStats } from '../src/dig-tree.js';
@@ -108,6 +109,41 @@ test('race: cups with bots finish without broken state', () => {
   assert.deepEqual([...phases].sort(), ['end', 'podium', 'race', 'ready']);
   assert.ok(times.length >= 6);
   assert.ok(times.every((t) => t > 40 && t < 160), times.join(' '));
+});
+
+test('race: letting go straightens the car, and drifting charges a boost', () => {
+  const road = { curve: 0, slope: 0 };
+  const car = { dist: 0, d: 0, psi: 0, v: 38, push: 0, spin: 0, boost: 0, brake: false, drift: 0, charge: 0 };
+  const drive = (steer, seconds) => {
+    let release = 0;
+    for (let i = 0; i < seconds * 60; i++) {
+      moveCar(car, road, steer, 38, 1 / 60);
+      release ||= car.release;
+    }
+    return release;
+  };
+  drive(1, 0.3);
+  assert.ok(car.psi > 0.3);
+  drive(0, 0.4);
+  assert.ok(Math.abs(car.psi) < 0.05);
+
+  for (const [seconds, stage] of [[0.3, 0], [0.9, 1], [1.6, 2], [2.7, 3]]) {
+    car.brake = true;
+    for (let i = 0; i < seconds * 60; i++) {
+      // Stays on the road, only the time counts here.
+      car.d = 0;
+      moveCar(car, road, 0.4, 38, 1 / 60);
+    }
+    assert.equal(car.drift, 1);
+    car.brake = false;
+    assert.equal(drive(0, 0.1), stage, `${seconds} s`);
+    assert.equal(car.drift, 0);
+  }
+  Object.assign(car, { d: 10.4, psi: 0.5, v: 38, drift: 1, charge: 2 });
+  car.brake = true;
+  assert.ok(moveCar(car, road, 1, 38, 1 / 60) > 4);
+  assert.deepEqual([car.drift, car.charge], [0, 0], 'the barrier ends a drift');
+  assert.ok(car.v >= 17);
 });
 
 test('certificate is valid, self-signed and usable for TLS', () => {

@@ -16,6 +16,12 @@ import { Game } from './src/game.js';
 import { runBand } from './src/band-client.js';
 import { BandGame } from './src/band-game.js';
 import { bandPage } from './src/band-page.js';
+import { runDeck } from './src/deck-client.js';
+import { listenTo } from './src/deck-ears.js';
+import { DeckGame } from './src/deck-game.js';
+import { deckPage } from './src/deck-page.js';
+import { BAR, SECTION, SECTIONS, SONGS } from './src/deck-songs.js';
+import { createMixer } from './src/deck-sound.js';
 import { runDig } from './src/dig-client.js';
 import { DigGame } from './src/dig-game.js';
 import { digPage } from './src/dig-page.js';
@@ -78,6 +84,8 @@ const routes = {
   '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createNetcode, motion, buildTrack);\n`],
   '/kapelle': [html, bandPage],
   '/kapelle.js': [javascript, `${shared}(${runBand})(createKit);\n`],
+  '/platten': [html, deckPage],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION })});\n`],
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
@@ -96,11 +104,12 @@ const createGame = {
   rennen: () => new RaceGame(),
   tiefer: (saved) => new DigGame(saved),
   kapelle: (saved) => new BandGame(saved),
+  platten: (saved) => new DeckGame(saved),
   hoeher: (saved) => new SkyGame(saved),
   keller: (saved) => new CryptGame(saved, Math.random, vault),
 };
 /** Games whose progress survives a restart. */
-const LASTING = ['tiefer', 'kapelle', 'hoeher', 'keller'];
+const LASTING = ['tiefer', 'kapelle', 'hoeher', 'keller', 'platten'];
 /** Keeps the gold and permanent upgrades of KELLERKINDER for all lobbies. Nobody plays in this one. */
 const vault = new CryptGame(loadProgress('keller'));
 
@@ -439,6 +448,71 @@ function reply(res, status, data, cookies = []) {
   res.end(JSON.stringify(data));
 }
 
+/** Other websites must not be able to act in the name of somebody who is signed in here. */
+const isForeign = (req) => !URL.canParse(req.headers.origin ?? '') || new URL(req.headers.origin).host !== req.headers.host;
+
+/** Largest audio file that players can bring to the DJ game, and the limit for all files in memory together. */
+const SONG_BYTES = 25e6;
+const ALL_SONG_BYTES = 3e8;
+/** Accounts that are sending a file at the moment. */
+const uploading = new Set();
+
+/**
+ * Takes an audio file for the DJ game, or hands one out. Files stay in memory and only go to people who are playing in that room.
+ *
+ * @param {import('node:http').IncomingMessage} req - The request.
+ * @param {import('node:http').ServerResponse} res - The response.
+ * @param {string} path - `platten~CODE`.
+ * @param {string} file - Id of the wanted file, empty when sending one.
+ * @param {{id: string}} account - Who is asking.
+ */
+async function handleSong(req, res, path, file, account) {
+  const inside = () => Object.hasOwn(rooms, path) && rooms[path].kind === 'platten'
+    && [...rooms[path].clients].some((client) => client.account === account.id && client.playerId);
+  if (!inside()) {
+    reply(res, 403, { code: 'OUTSIDE' });
+    return;
+  }
+  if (req.method !== 'POST') {
+    const data = rooms[path].game.files.get(Number(file));
+    if (!data) {
+      reply(res, 404, { code: 'GONE' });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment', 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+    res.end(data);
+    return;
+  }
+  if (isForeign(req)) {
+    reply(res, 403, { code: 'FOREIGN' });
+    return;
+  }
+  const size = Number(req.headers['content-length']);
+  const stored = Object.values(rooms).flatMap(({ game }) => [...(game.files?.values() ?? [])]).reduce((sum, { length }) => sum + length, 0);
+  if (!(size > 0 && size <= SONG_BYTES) || stored + (uploading.size + 1) * SONG_BYTES > ALL_SONG_BYTES || uploading.has(account.id)) {
+    reply(res, 413, { code: 'TOO_LARGE' });
+    return;
+  }
+  uploading.add(account.id);
+  try {
+    const parts = [];
+    let received = 0;
+    for await (const part of req) {
+      received += part.length;
+      if (received > SONG_BYTES) {
+        reply(res, 413, { code: 'TOO_LARGE' });
+        return;
+      }
+      parts.push(part);
+    }
+    // Sending takes a while, so the room may be gone or somebody may have been removed from it.
+    const id = inside() ? rooms[path].game.addFile(Buffer.concat(parts)) : 0;
+    reply(res, id ? 200 : 409, { id });
+  } finally {
+    uploading.delete(account.id);
+  }
+}
+
 /**
  * Reads the JSON body of a request that comes from one of our own pages, and answers all others with an error.
  *
@@ -447,8 +521,7 @@ function reply(res, status, data, cookies = []) {
  * @returns {Promise<any>} The decoded body, or `undefined` if the request has already been answered.
  */
 async function readJson(req, res) {
-  // Other websites must not be able to act in the name of somebody who is signed in here.
-  if (!URL.canParse(req.headers.origin ?? '') || new URL(req.headers.origin).host !== req.headers.host) {
+  if (isForeign(req)) {
     reply(res, 403, { code: 'FOREIGN' });
     return undefined;
   }
@@ -879,6 +952,8 @@ async function answer(req, res) {
     await handleAdmin(req, res, name, account);
   } else if (kind === 'send' && !reading) {
     receivePost(req, res, name, account);
+  } else if (kind === 'song') {
+    await handleSong(req, res, name ?? '', pathname.split('/')[3] ?? '', account);
   } else if (!reading) {
     res.writeHead(405).end();
   } else if (kind === 'stream' && findRoom(name ?? '')) {

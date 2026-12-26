@@ -8,10 +8,11 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 |---|---|---|---|
 | RAUSSCHMISS | Disco-Sumo, wer rausfliegt wirft Tomaten | links Daumen = laufen, rechts tippen = Rammstoß | WASD, Leertaste |
 | SCHLANGENGRUBE | Snake gegeneinander, 2 Minuten pro Runde | Daumen ziehen = lenken, weit ziehen = Turbo | Maus oder WASD, Leertaste |
-| SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten = Bremse | A/D, S, Leertaste |
+| SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten und lenken = Drift | A/D, Umschalt = Drift, Leertaste = Item, S = Bremse |
 | TIEFER | Alle graben zusammen ein endloses Loch, mit Skilltree und Bossen | Block antippen, leuchtende Stellen treffen | Klick oder Leertaste, T = Skilltree |
 | HÖHER | Luftschiff zum Mond: 4 Stationen, 12 Etappen, gemeinsame knappe Kasse | je Station tippen | Maus, 1 bis 4 = Station |
 | KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades, pro Klasse 4 Fähigkeiten zum Freischalten | Daumen = laufen, rechts Fähigkeiten und Rolle | WASD, 1 bis 4 = Fähigkeiten, Leertaste = Rolle, F G H = Karte, R = neu mischen, T = Statistik |
+| PLATTENBAU | DJ-Party auf dem Hochhausdach: zwei Decks, 10 eingebaute Songs, eigene Musikdateien, Effekte, Melodietasten mit Aufnahme, Gästewünsche | Reiter Decks, Melodie, Effekte | A bis Ö = Melodie, Umschalt = höher, M = Aufnahme, Leertaste halten = Drop, Pfeile = Überblenden und Filter, Q W E R und U I O P = Decks, 1 bis 4 und 7 bis 0 = Spuren |
 | KRACHKAPELLE | Gemeinsamer Loop aus fünf Instrumenten, Soundboard und Publikumswünsche | Felder antippen oder ziehen | Maus, 1 bis 0 = Soundboard |
 
 **Kippen zum Lenken:** Handys geben den Bewegungssensor nur über HTTPS frei. Der Server bietet das auf Port 3443 mit einem selbst erzeugten Zertifikat an, deshalb kommt einmal pro Serverstart eine Browserwarnung.
@@ -28,11 +29,13 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 
 **Schwierigkeit:** Der Gastgeber stellt sie in der Lobby pro Spiel ein: Leicht, Normal, Schwer oder Albtraum. In RAUSSCHMISS, SCHLANGENGRUBE und SCHRÄGLAGE ändert sie nur die Bots.
 
-**Statistik:** In KELLERKINDER und HÖHER (📊 oder Taste T) und in TIEFER (Knopf „Statistik“) sieht man, wer wie viel beigetragen hat (Schaden, Heilung und mehr). Die Spiele gegeneinander zeigen das auf dem Podium.
+**Statistik:** In KELLERKINDER, HÖHER und PLATTENBAU (📊 oder Taste T) und in TIEFER (Knopf „Statistik“) sieht man, wer wie viel beigetragen hat (Schaden, Heilung und mehr). Die Spiele gegeneinander zeigen das auf dem Podium.
 
 **Chat:** Jede Lobby hat einen Chat, in den Spielen unten links mit den letzten Zeilen. 💬 oder Taste C öffnet ihn, Taste V die Sounds. Sprüche und Sounds gehen mit einem Tipp oder den Zahlentasten raus, Enter springt ins Textfeld. Unter „Idee“ landen Wünsche für neue Funktionen beim Admin (Verwaltung, „Ideen“). Nachrichten bleiben nur bis zum Neustart des Servers erhalten, neue Leute sehen nicht, was vorher geschrieben wurde.
 
-**Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
+**Songs im PLATTENBAU:** Die zehn eingebauten Songs berechnet der Browser selbst (`src/deck-songs.js`), es gibt dafür keine Audiodateien und keine fremden Rechte. Alles passt sich in Tempo und Tonart an. In der Plattenkiste kann man eigene Dateien bis 25 MB laden: Tempo, Takt und Tonart werden erkannt, die Datei bleibt nur im Arbeitsspeicher, geht nur an Leute im selben Raum und verschwindet mit ihm. Freie Musik gibt es zum Beispiel bei Pixabay Music, Free Music Archive, ccMixter und Incompetech, die Lizenz steht jeweils beim Song. Ein Reverse Proxy muss so große Uploads erlauben (nginx: `client_max_body_size 25m`).
+
+**Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE, PLATTENBAU und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
 
 **Spielstände:** liegen im Ordner `save`: `spielstand-….json` je Spielstand, `keller.json` mit Gold und Upgrades, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
 

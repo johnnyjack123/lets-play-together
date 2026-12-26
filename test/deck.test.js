@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { listenTo } from '../src/deck-ears.js';
+import { DeckGame } from '../src/deck-game.js';
+import { BAR, SECTION, SECTIONS, SONGS } from '../src/deck-songs.js';
+
+/** A game with its own clock; `run` lets it play for some seconds. */
+function party(saved = null) {
+  const time = { now: 1000 };
+  const game = new DeckGame(saved, Math.random, () => time.now);
+  const events = [];
+  const run = (seconds) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      time.now += 1000 / 60;
+      game.step(1 / 60);
+      if (i % 2 === 0) {
+        const snapshot = game.snapshot();
+        events.push(...snapshot.e);
+        assert.ok(snapshot.hype >= 0 && snapshot.hype <= 1 && snapshot.guests >= 0);
+      }
+    }
+  };
+  return { game, run, events, time };
+}
+
+test('deck: all songs are complete and stay in their key', () => {
+  for (const song of SONGS) {
+    assert.ok(song.bpm >= 84 && song.bpm <= 152 && song.mix.length === 3 && song.chords.length === 4, song.name);
+    for (const pattern of [...Object.values(song.drums), song.stab[1]]) {
+      assert.match(pattern, /^[xo.-]{16}$/, song.name);
+    }
+    for (const [text, lengths] of [[song.bass[1], [16]], [song.lead[1], [32, 64]]]) {
+      const words = text.split(' ');
+      assert.ok(lengths.includes(words.length), `${song.name}: ${words.length}`);
+      for (const word of words) {
+        assert.match(word, /^(\.|-|-?\d+)$/);
+      }
+    }
+    for (const word of song.lead[1].split(' ').filter((entry) => /\d/.test(entry))) {
+      assert.ok([0, 2, 3, 5, 7, 8, 10].includes(((Number(word) % 12) + 12) % 12), `${song.name}: ${word}`);
+    }
+  }
+});
+
+test('deck: changes wait for the bar line, blending moves the lead, a build-up ends in the drop', () => {
+  const { game, run, events } = party();
+  const { id } = game.addPlayer('Anna', { token: 'a' });
+  run(1);
+  game.receive(id, { t: 'deck', d: 1, act: 'play' });
+  assert.equal(game.decks[1].on, false);
+  assert.equal(game.decks[1].next.at % BAR, 0);
+  run(3);
+  assert.deepEqual([game.decks[1].on, game.decks[1].next, game.lead], [true, null, 0]);
+  // Jumping over is not a transition, moving the fader is.
+  for (const v of [-0.4, 0.4, 0.9]) {
+    game.receive(id, { t: 'cross', v });
+    run(0.1);
+  }
+  assert.equal(game.lead, 1);
+  assert.equal(game.tally.list(game.players.values())[0].run[1], 1);
+
+  // Tapping is not a build-up, holding for two bars is.
+  game.receive(id, { t: 'rise', on: true });
+  run(0.2);
+  game.receive(id, { t: 'rise', on: false });
+  assert.deepEqual([game.rise, game.drop], [null, null]);
+  game.receive(id, { t: 'rise', on: true });
+  run(4);
+  game.receive(id, { t: 'rise', on: false });
+  const { at } = game.drop;
+  assert.equal(at % BAR, 0);
+  run(3);
+  assert.ok(events.some(([type]) => type === 'drop'));
+  const section = (at - game.decks[1].start) / SECTION;
+  assert.equal(SECTIONS[section].kind, 'drop', 'the leading song is in its best part');
+
+  // Changing the tempo does not make the music jump.
+  const before = game.position();
+  game.receive(id, { t: 'tempo', v: 1 });
+  assert.ok(Math.abs(game.position() - before) < 1e-6);
+
+  const { start } = game.decks[0];
+  game.receive(id, { t: 'roll', d: 0, on: true });
+  run(1);
+  assert.equal(game.decks[0].roll.at % 4, 0);
+  game.removePlayer(id);
+  assert.equal(game.decks[0].roll, null, 'leaving releases the loop');
+  assert.equal(game.decks[0].start, start);
+});
+
+test('deck: melodies are recorded in time, stay, and survive a restart', () => {
+  const { game, run, events } = party();
+  const { id } = game.addPlayer('Anna', { token: 'a' });
+  game.receive(id, { t: 'rec' });
+  const { from, to } = game.players.get(id).rec;
+  while (game.position() < from + 4.2) {
+    run(1 / 60);
+  }
+  game.receive(id, { t: 'note', n: 3, k: 1, on: true, s: from + 4.2 });
+  run(0.4);
+  game.receive(id, { t: 'note', n: 3, k: 1, on: false });
+  assert.deepEqual(game.loop.map(([step, n, k]) => [step, n, k]), [[(from + 4) % 32, 3, 1]]);
+  assert.ok(game.loop[0][3] >= 2 && game.loop[0][3] <= 5);
+  while (game.position() < to + 1) {
+    run(0.1);
+  }
+  game.receive(id, { t: 'note', n: 4, k: 1, on: true });
+  assert.equal(game.loop.length, 1, 'the recording has ended');
+  run(0.1);
+  assert.equal(events.filter(([type]) => type === 'note').length, 3);
+  game.guests = 321;
+  const copy = new DeckGame(JSON.parse(JSON.stringify(game.save())));
+  assert.deepEqual([copy.guests, copy.loop], [321, game.loop]);
+  assert.deepEqual(new DeckGame({ guests: 'x', loop: [[1, 99, 0, 1], 'a', [1, 2, 3]], tally: 5 }).loop, []);
+});
+
+test('deck: own files are checked, limited and never taken off a deck', () => {
+  const { game, run } = party();
+  const { id } = game.addPlayer('Anna', { token: 'a' });
+  const song = { t: 'own', name: ' Mein\u0000 Lied ', bpm: 123.4, beat: 0.3, root: 4, seconds: 200 };
+  const ids = [1, 2, 3, 4].map((n) => game.addFile(Buffer.alloc(n)));
+  game.receive(id, { ...song, id: 5 });
+  game.receive(id, { ...song, id: ids[0], bpm: 9999 });
+  assert.equal(game.crate.length, 0);
+  ids.forEach((file) => game.receive(id, { ...song, id: file }));
+  assert.equal(game.crate.length, 4);
+  assert.equal(game.crate[0].name, 'Mein Lied');
+  assert.equal(game.crate[0].steps % BAR, 0);
+  game.receive(id, { t: 'deck', d: 1, act: 'load', song: ids[0] });
+  run(3);
+  const next = game.addFile(Buffer.alloc(9));
+  assert.ok(game.files.has(ids[0]) && !game.files.has(ids[1]) && game.files.has(next));
+  game.receive(id, { t: 'tune', id: ids[0], v: -1 });
+  assert.ok(game.crate[0].beat >= 0);
+});
+
+test('deck: hostile input does no harm', () => {
+  const { game, run } = party({ guests: 50 });
+  const people = ['Anna', 'Ben'].map((name) => game.addPlayer(name, { token: name }).id);
+  const wild = [undefined, null, NaN, Infinity, -1, 0, 0.5, 1, 2, 1e9, 'x', {}, [], true];
+  const kinds = ['note', 'cross', 'filter', 'stem', 'deck', 'roll', 'rise', 'echo', 'tempo', 'rec', 'wipe', 'own', 'tune', 'pad', 'scratch', '__proto__'];
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  for (let i = 0; i < 6000; i++) {
+    game.receive(pick(people), { t: pick(kinds), d: pick(wild), n: pick(wild), k: pick(wild), v: pick(wild), on: pick(wild), s: pick(wild), song: pick(wild), id: pick(wild), act: pick(['play', 'jump', 'load', 'x']) });
+    run(1 / 30);
+    assert.ok(Number.isFinite(game.position()) && game.bpm >= 84 && game.bpm <= 152 && Math.abs(game.cross) <= 1);
+    assert.ok(game.decks.every(({ song, start }) => SONGS[song] && Number.isInteger(start)));
+  }
+  assert.ok(game.loop.length <= 96);
+  assert.ok(JSON.stringify(game.info()).length < 6000);
+});
+
+test('deck: people who play around fulfil most wishes and fill the roof', () => {
+  const { game, run } = party();
+  const people = ['Anna', 'Ben'].map((name) => game.addPlayer(name, { token: name }).id);
+  const roll = (count) => Math.floor(Math.random() * count);
+  const done = new Set();
+  let before = null;
+  const held = [];
+  for (let i = 0; i < 40 * 60 * 4; i++) {
+    const id = people[roll(2)];
+    const d = roll(2);
+    const play = (message) => game.receive(id, message);
+    [
+      () => play({ t: 'cross', v: Math.random() * 2 - 1 }), () => play({ t: 'cross', v: 0 }), () => play({ t: 'filter', d, v: [0, 0, 0, -1][roll(4)] }), () => play({ t: 'stem', d, n: 1 << roll(4) }),
+      () => play({ t: 'deck', d, act: 'load', song: roll(SONGS.length) }), () => (game.decks[d].on ? 0 : play({ t: 'deck', d, act: 'play' })), () => play({ t: 'tempo', v: roll(2) * 2 - 1 }),
+      () => play({ t: 'roll', d, on: true }), () => play({ t: 'roll', d, on: false }), () => play({ t: 'pad', n: 0 }), () => play({ t: 'scratch', d, v: 0.5 }), () => (game.players.get(id).rec ? 0 : play({ t: 'rec' })),
+      () => (game.rise ? 0 : play({ t: 'rise', on: true })), ...Array(4).fill(() => {
+        const note = { t: 'note', n: roll(20), k: roll(6) };
+        play({ ...note, on: true });
+        held.push([id, note]);
+      }),
+    ][roll(17)]();
+    if (game.rise && game.position() - game.rise.start > 20 + roll(60)) {
+      game.receive(game.rise.by, { t: 'rise', on: false });
+    }
+    if (held.length > 3) {
+      const [who, note] = held.shift();
+      game.receive(who, { ...note, on: false });
+    }
+    before = game.wish;
+    run(0.25);
+    if (before && !game.wish && before.left > 0) {
+      done.add(before.text);
+    }
+  }
+  if (process.env.SHOW) {
+    console.log(done, game.guests, game.level());
+  }
+  assert.ok(done.size >= 14, `only ${done.size}: ${[...done].join(', ')}`);
+  assert.ok(game.guests > 200, `${game.guests} guests`);
+  const [anna] = game.tally.list(game.players.values());
+  assert.ok(anna.run.every((value) => value > 0), JSON.stringify(anna.run));
+});
+
+test('deck: tempo, beat and key of a file are recognized', () => {
+  const rate = 22050;
+  for (const [bpm, first, root] of [[124, 0.21, 3], [98.5, 0.4, 7]]) {
+    const samples = new Float32Array(rate * 40);
+    const beat = 60 / bpm;
+    for (let n = 0; first + n * beat < 39; n++) {
+      const start = Math.floor((first + n * beat) * rate);
+      const bar = Math.floor(n / 4);
+      for (let i = 0; i < beat * rate; i++) {
+        const t = i / rate;
+        const chord = [0, 3, 7].map((step) => 220 * 2 ** ((root + step + (bar % 2 ? -4 + (step === 3 ? 1 : 0) : 0)) / 12));
+        const deep = 55 * 2 ** ((root + (bar % 2 ? -4 : 0)) / 12);
+        samples[start + i] += Math.sin(2 * Math.PI * 55 * t) * Math.exp(-t * 18) * 0.8
+          + 0.12 * Math.sin(2 * Math.PI * deep * t) + chord.reduce((sum, f) => sum + 0.06 * Math.sin(2 * Math.PI * f * t), 0);
+      }
+    }
+    const heard = listenTo(samples, rate);
+    assert.ok(Math.abs(heard.bpm - bpm) < 0.1, `${heard.bpm} instead of ${bpm}`);
+    assert.equal(heard.root, root);
+    const off = (((heard.beat - first) % beat) + beat) % beat;
+    assert.ok(Math.min(off, beat - off) < 0.02, `beat is off by ${off}`);
+  }
+});
