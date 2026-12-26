@@ -17,7 +17,7 @@ Ab dem zweiten Mal verbindet sich beides von selbst. Belegung, Empfindlichkeit u
 
 ## Regler
 
-Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Weitere Aufgabe: Tempo, von 84 bis 152 BPM. Eine neue Platte oder der Tempo-Knopf ändert das Tempo trotzdem, bis wieder am Poti gedreht wird. Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
+Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Weitere Aufgaben: Tempo, von 84 bis 152 BPM. Eine neue Platte oder der Tempo-Knopf ändert das Tempo trotzdem, bis wieder am Poti gedreht wird. **Echo** regelt, wie viel Echo auf allem liegt. **Säge** blendet einen Sägezahn-Synth ein, der die Akkorde der laufenden Platte im Takt mitspielt und immer heller klingt, je weiter man aufdreht. Ganz zugedreht sind beide aus, ebenso wenn der Arduino abgesteckt wird. Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
 
 ## Streamdeck
 

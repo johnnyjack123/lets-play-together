@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { networkInterfaces } from 'node:os';
@@ -22,6 +23,8 @@ import { createBand } from './src/band-sound.js';
 import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
 import { createChords, deckHarmony } from './src/deck-chords.js';
+import { createLightShow, deckLights } from './src/deck-lights.js';
+import { drumNotes } from './src/drum-notes.js';
 import { listenTo } from './src/deck-ears.js';
 import { createGear, gearTools } from './src/deck-gear.js';
 import { DeckGame } from './src/deck-game.js';
@@ -89,10 +92,12 @@ const routes = {
   '/rennen': [html, racePage],
   '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createNetcode, motion, buildTrack);\n`],
   '/kapelle': [html, bandPage],
-  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips});\n`],
+  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips}, (${drumNotes})());\n`],
   '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
-  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips});\n`],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips}, (${drumNotes})(), ${deckLights}, ${createLightShow});\n`],
+  // Players download this helper and run it at home next to their lamps.
+  '/platten/wled-relay.mjs': [javascript, readFileSync(new URL('tools/wled-relay.mjs', import.meta.url), 'utf8')],
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
