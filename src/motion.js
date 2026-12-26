@@ -111,9 +111,12 @@ export function moveSnake(p, dt) {
 }
 
 /**
- * Drives a car in track coordinates.
+ * Drives a car in track coordinates. The steering sets the direction relative to the road, so letting go straightens
+ * the car at once. Curves push it outwards. Holding the brake while steering starts a drift, which turns tighter and
+ * charges a boost.
  *
- * @param {any} p - Car with `dist`, `d`, `psi`, `v`, `push`, `brake`, `boost` and `spin`; modified in place.
+ * @param {any} p - Car with `dist`, `d`, `psi`, `v`, `push`, `brake`, `boost`, `spin`, `drift` (side) and `charge`
+ *   (seconds); modified in place. `release` is set to the stage 1 to 3 when a charged drift ends, otherwise to 0.
  * @param {{curve: number, slope: number}} road - Track data at the position of the car.
  * @param {number} steer - Steering from -1 (left) to 1 (right).
  * @param {number} top - Current top speed in m/s.
@@ -122,33 +125,54 @@ export function moveSnake(p, dt) {
  */
 export function moveCar(p, road, steer, top, dt) {
   const wall = 10.5;
+  p.release = 0;
+  if (p.spin > 0 || p.v < 13) {
+    p.drift = 0;
+    p.charge = 0;
+  } else if (p.drift && !p.brake) {
+    p.release = p.charge > 2.3 ? 3 : p.charge > 1.4 ? 2 : p.charge > 0.65 ? 1 : 0;
+    p.drift = 0;
+    p.charge = 0;
+  } else if (!p.drift && p.brake && Math.abs(steer) > 0.3 && p.v > 17) {
+    p.drift = Math.sign(steer);
+    p.charge = 0;
+  }
   if (p.spin > 0) {
     p.v *= 1 - 1.6 * dt;
-  } else if (p.brake) {
+  } else if (p.brake && !p.drift && Math.abs(steer) <= 0.3) {
     p.v = Math.max(9, p.v - 38 * dt);
   } else {
-    p.v += (top - p.v) * (p.v > top ? 1.8 : p.boost > 0 ? 2.6 : 0.75) * dt;
+    const goal = p.drift ? top * 0.96 : top;
+    p.v += (goal - p.v) * (p.v > goal ? 1.8 : p.boost > 0 ? 3.2 : 0.95) * dt;
   }
   p.v = Math.max(0, p.v - road.slope * 7 * dt);
-  const grip = Math.min(1, p.v / 12);
   if (p.spin <= 0) {
-    // Part of each curve is steered automatically, which keeps tilting relaxed.
-    p.psi += (steer * 1.75 * grip * (p.brake ? 1.25 : 1) + road.curve * p.v * 0.45 - p.psi * 0.9) * dt;
+    let aim = steer * 0.5;
+    if (p.drift) {
+      // Countersteering widens the drift, steering into it charges faster.
+      const into = steer * p.drift;
+      aim = p.drift * (0.34 + into * 0.28);
+      p.charge += (0.75 + Math.max(0, into) * 0.45) * dt;
+    }
+    p.psi += (aim - p.psi) * Math.min(1, 7.5 * Math.min(1, p.v / 10) * dt);
   }
   const along = (p.v * Math.cos(p.psi)) / Math.max(0.4, 1 - road.curve * p.d);
-  p.psi = Math.min(1.1, Math.max(-1.1, p.psi - road.curve * along * dt));
   p.dist += along * dt;
   p.push *= 1 - Math.min(1, 5 * dt);
-  p.d += (p.v * Math.sin(p.psi) + p.push) * dt;
+  p.d += (p.v * Math.sin(p.psi) + p.push - (p.spin > 0 ? 0 : road.curve * p.v * p.v * 0.22)) * dt;
   let impact = 0;
   if (Math.abs(p.d) > wall) {
     const side = Math.sign(p.d);
     p.d = side * wall;
-    if (p.psi * side > 0) {
-      impact = Math.abs(p.psi) * p.v;
-      p.v *= 1 - Math.min(0.45, Math.abs(p.psi) * 0.6);
-      p.psi = -side * Math.min(0.2, Math.abs(p.psi) * 0.35);
-      p.push = -side * 3;
+    const into = Math.max(0, p.psi * side) + Math.max(0, -road.curve * side * p.v * 0.22);
+    if (into > 0.12) {
+      impact = into * p.v;
+      // Scraping along the barrier slows down, but never to a crawl.
+      p.v = Math.max(Math.min(p.v, 17), p.v * (1 - Math.min(0.3, into * 0.45)));
+      p.psi = -side * 0.08;
+      p.push = -side * 6;
+      p.drift = 0;
+      p.charge = 0;
     }
   }
   return impact;

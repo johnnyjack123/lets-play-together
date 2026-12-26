@@ -8,7 +8,7 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 |---|---|---|---|
 | RAUSSCHMISS | Disco-Sumo, wer rausfliegt wirft Tomaten | links Daumen = laufen, rechts tippen = Rammstoß | WASD, Leertaste |
 | SCHLANGENGRUBE | Snake gegeneinander, 2 Minuten pro Runde | Daumen ziehen = lenken, weit ziehen = Turbo | Maus oder WASD, Leertaste |
-| SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten = Bremse | A/D, S, Leertaste |
+| SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten und lenken = Drift | A/D, Umschalt = Drift, Leertaste = Item, S = Bremse |
 | TIEFER | Alle graben zusammen ein endloses Loch, mit Skilltree und Bossen | Block antippen, leuchtende Stellen treffen | Klick oder Leertaste, T = Skilltree |
 | HÖHER | Luftschiff zum Mond: 4 Stationen, 12 Etappen, gemeinsame knappe Kasse | je Station tippen | Maus, 1 bis 4 = Station |
 | KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades, pro Klasse 4 Fähigkeiten zum Freischalten | Daumen = laufen, rechts Fähigkeiten und Rolle | WASD, 1 bis 4 = Fähigkeiten, Leertaste = Rolle, F G H = Karte, R = neu mischen, T = Statistik |

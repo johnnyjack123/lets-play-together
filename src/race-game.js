@@ -6,8 +6,8 @@ const LAPS = 3;
 const RACES = 3;
 const ROAD = 7;
 const TOP_SPEED = 38;
-const TURN_RATE = 1.75;
-const ASSIST = 0.45;
+/* Boost in seconds after a drift, by stage */
+const DRIFT_BOOST = [0, 0.55, 1, 1.6];
 const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const THEMES = ['city', 'desert', 'snow', 'candy'];
 const BOT_NAMES = [
@@ -201,7 +201,7 @@ export class RaceGame extends Roster {
         p.id, round2(p.dist), round2(p.d), round2(p.psi), round2(p.v),
         (p.boost > 0 ? 1 : 0) | (p.brake ? 2 : 0) | (Math.abs(p.d) > ROAD ? 4 : 0) | (p.shield > 0 ? 8 : 0) |
           (p.small > 0 ? 16 : 0) | (p.finished ? 32 : 0) | (p.draft ? 64 : 0),
-        p.item, round2(p.spin), p.place, round2(p.top),
+        p.item, round2(p.spin), p.place, round2(p.top), p.drift * (1 + (p.charge > 2.3 ? 3 : p.charge > 1.4 ? 2 : p.charge > 0.65 ? 1 : 0)),
       ]),
       x: this.boxes.flatMap((b, i) => (b.away > 0 ? [i] : [])),
       o: this.oils.map((o) => [o.id, round2(o.dist), round2(o.d)]),
@@ -248,7 +248,7 @@ export class RaceGame extends Roster {
   placeCar(p, dist, d) {
     Object.assign(p, {
       dist, d, psi: 0, v: 0, push: 0, place: this.players.size, item: '', itemTimer: 0, brake: false, draft: false,
-      top: TOP_SPEED, boost: 0, shield: 0, small: 0, spin: 0, safe: 0, wallTimer: 0, finished: 0, lap: 0,
+      top: TOP_SPEED, boost: 0, shield: 0, small: 0, spin: 0, safe: 0, wallTimer: 0, finished: 0, lap: 0, drift: 0, charge: 0, release: 0,
     });
   }
 
@@ -315,7 +315,7 @@ export class RaceGame extends Roster {
     let top = TOP_SPEED * (1 + clamp((leader - p.dist) / 900, 0, 0.12));
     top *= (p.bot ? p.skill + [-0.13, 0, 0.055, 0.11][this.difficulty] : 1) * (p.draft ? 1.07 : 1) * (p.small > 0 ? 0.65 : 1);
     if (Math.abs(p.d) > ROAD && p.boost <= 0) {
-      top *= 0.55;
+      top *= 0.66;
     }
     if (p.boost > 0) {
       top *= 1.4;
@@ -325,6 +325,10 @@ export class RaceGame extends Roster {
     }
     p.top = top;
     const impact = moveCar(p, road, steer, top, dt);
+    if (p.release && this.phase === 'race') {
+      p.boost = Math.max(p.boost, DRIFT_BOOST[p.release]);
+      this.events.push(['mini', p.id, p.release]);
+    }
     if (impact > 4 && p.wallTimer <= 0) {
       p.wallTimer = 0.4;
       p.stats.walls++;
@@ -354,16 +358,22 @@ export class RaceGame extends Roster {
         goal = oil.d > 0 ? oil.d - 3.5 : oil.d + 3.5;
       }
     }
-    const wanted = clamp((goal - p.d) * 0.07, -0.35, 0.35);
-    p.brake = !p.finished && Math.abs(ahead.curve) * p.v > TURN_RATE * 0.98;
     if (p.item && !p.finished) {
       p.itemTimer -= dt;
       if (p.itemTimer <= 0) {
         this.action(p.id, true);
       }
     }
-    const missing = here.curve * p.v * (1 - ASSIST) + p.psi * 0.9;
-    return clamp((missing + (wanted - p.psi) * 3) / TURN_RATE, -1, 1);
+    // Direction that reaches the goal and makes up for the push of the curve, see `moveCar`.
+    const pushed = (curve) => curve * p.v * 0.22;
+    const aim = clamp((goal - p.d) * 1.1, -8, 8) / Math.max(8, p.v) + pushed(here.curve);
+    const tight = !p.finished && Math.abs(pushed(ahead.curve)) > 0.17 && p.v > 24;
+    if (p.drift) {
+      p.brake = !p.finished && aim * p.drift > 0.02 && Math.abs(p.d) < 9;
+      return clamp((aim * p.drift - 0.34) / 0.28, -1, 1) * p.drift;
+    }
+    p.brake = tight && Math.sign(ahead.curve) === Math.sign(aim) && Math.abs(aim) > 0.16 && this.difficulty > 0;
+    return clamp(aim / 0.5, -1, 1);
   }
 
   collideCars(order) {
