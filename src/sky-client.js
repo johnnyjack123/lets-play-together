@@ -2,11 +2,10 @@
  * Browser part of the airship game: the four stations, the ship and the harbor.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {{UPGRADES: any, PERKS: any, ROUTES: any}} rules - Texts and prices shared with the server.
  */
-export function runSky(createKit, createQr, { UPGRADES, PERKS, ROUTES }) {
+export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
@@ -40,7 +39,7 @@ export function runSky(createKit, createQr, { UPGRADES, PERKS, ROUTES }) {
       renderHud();
     },
   };
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'hoeher',
     champion: '',

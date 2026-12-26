@@ -44,19 +44,19 @@ ${extra}
     <input id="name" maxlength="14" autocomplete="off" spellcheck="false" aria-label="Dein Name" placeholder="Dein Name">
     <button id="go">${button}</button>
   </form>
-  <div class="links"><a id="account" href="/konto" hidden></a><a id="friends" href="/freunde">Freunde &amp; Lobbys</a></div>
+  <div class="links"><a href="/lobby" data-lobby>Zur Lobby</a><a href="/#freunde" data-friends>Freunde</a><a href="#" data-news>Benachrichtigungen</a><a id="account" href="/konto">Konto</a></div>
   <div id="status" role="status"></div>
   <div class="info">
-    <canvas id="qr" aria-label="QR-Code zum Mitspielen"></canvas>
-    <p>Mitspielen im selben WLAN:<br><strong id="url"></strong><br>${help}</p>
+    <p>${help}</p>
   </div>
 </div></div>
 <div id="ping"></div>
 <div id="tools">
-  <a class="tool" href="/">Spiele</a>
+  <a class="tool" href="/lobby" data-lobby>Lobby</a>
   <button class="tool" id="botButton" hidden></button>
   <button class="tool" id="soundButton">Ton an</button>
 </div>
+<script src="/social.js"></script>
 <script src="${script}"></script>
 </body>
 </html>

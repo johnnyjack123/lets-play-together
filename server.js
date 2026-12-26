@@ -1,10 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { networkInterfaces } from 'node:os';
-import { accountOf, changeAccount, openAccounts } from './src/accounts.js';
+import { accountOf, changeAccount, endSessions, openAccounts, resetPassword } from './src/accounts.js';
 import { accountPage } from './src/account-page.js';
-import { friendsPage } from './src/friends-page.js';
+import { adminPage } from './src/admin-page.js';
+import { loginPage } from './src/login-page.js';
+import { ADMIN_SLOT, adminLink } from './src/nav.js';
+import { runLobby } from './src/lobby-client.js';
+import { lobbyPage } from './src/lobby-page.js';
+import { runSocial } from './src/social-client.js';
 import { GAME_NAMES } from './src/social.js';
 import { createCertificate } from './src/cert.js';
 import { Game } from './src/game.js';
@@ -24,7 +29,6 @@ import { CARDS, CLASSES, CryptGame, DEALS, FOREVER, QUIRKS } from './src/crypt-g
 import { cryptPage } from './src/crypt-page.js';
 import { SnakeGame } from './src/snake-game.js';
 import { acceptWebSocket } from './src/ws.js';
-import { createQr } from './src/qr.js';
 import { runClient } from './src/client.js';
 import { createNetcode } from './src/netcode.js';
 import { dashBlob, moveBlob, moveCar, moveHero, moveSnake, steerBlob } from './src/motion.js';
@@ -36,7 +40,7 @@ import { RaceGame } from './src/race-game.js';
 import { racePage } from './src/race-page.js';
 import { runSnake } from './src/snake-client.js';
 import { snakePage } from './src/snake-page.js';
-import { deleteProgress, loadProgress, saveProgress } from './src/store.js';
+import { deleteProgress, loadProgress, renameProgress, saveProgress } from './src/store.js';
 import { buildTrack } from './src/track.js';
 
 const STEP = 1 / 60;
@@ -52,35 +56,37 @@ const { social } = accounts;
 // The browser code is served from memory, so requests never touch the file system.
 const html = 'text/html; charset=utf-8';
 const javascript = 'text/javascript; charset=utf-8';
-const shared = `'use strict';\nconst createQr = ${createQr};\nconst createKit = ${createKit};\n` +
+const shared = `'use strict';\nconst createKit = ${createKit};\n` +
   `const createNetcode = ${createNetcode};\n`;
 /** Source text of shared functions, passed to the browser code as one object. */
 const motion = `const motion = { ${[steerBlob, dashBlob, moveBlob, moveSnake, moveCar, moveHero].map((f) => `${f.name}: ${f}`).join(', ')} };\n`;
 const routes = {
   '/': [html, menuPage],
   '/konto': [html, accountPage],
-  '/freunde': [html, friendsPage],
-  '/menu.js': [javascript, shared],
+  '/lobby': [html, lobbyPage],
+  '/lobby.js': [javascript, `'use strict';\n(${runLobby})();\n`],
+  '/social.js': [javascript, `'use strict';\n(${runSocial})();\n`],
+  '/verwaltung': [html, adminPage],
   '/rausschmiss': [html, page],
-  '/rausschmiss.js': [javascript, `${shared}${motion}(${runClient})(createQr, createNetcode, motion);\n`],
+  '/rausschmiss.js': [javascript, `${shared}${motion}(${runClient})(createNetcode, motion);\n`],
   '/snake': [html, snakePage],
-  '/snake.js': [javascript, `${shared}${motion}(${runSnake})(createKit, createQr, createNetcode, motion);\n`],
+  '/snake.js': [javascript, `${shared}${motion}(${runSnake})(createKit, createNetcode, motion);\n`],
   '/rennen': [html, racePage],
-  '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createQr, createNetcode, motion, buildTrack);\n`],
+  '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createNetcode, motion, buildTrack);\n`],
   '/kapelle': [html, bandPage],
-  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, createQr);\n`],
+  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit);\n`],
   '/hoeher': [html, skyPage],
-  '/hoeher.js': [javascript, `${shared}(${runSky})(createKit, createQr, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
+  '/hoeher.js': [javascript, `${shared}(${runSky})(createKit, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
-  '/keller.js': [javascript, `${shared}${motion}(${runCrypt})(createKit, createQr, createNetcode, motion, ${JSON.stringify({ CLASSES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
+  '/keller.js': [javascript, `${shared}${motion}(${runCrypt})(createKit, createNetcode, motion, ${JSON.stringify({ CLASSES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
   '/tiefer': [html, digPage],
-  '/tiefer.js': [javascript, `${shared}const skillCost = ${skillCost};\n(${runDig})(createKit, createQr, ${JSON.stringify(TREE)}, skillCost);\n`],
+  '/tiefer.js': [javascript, `${shared}const skillCost = ${skillCost};\n(${runDig})(createKit, ${JSON.stringify(TREE)}, skillCost);\n`],
 };
 
 /** Identifies the browser code, so open pages notice an update after a restart. */
 const build = createHash('sha256').update(JSON.stringify(routes)).digest('hex').slice(0, 12);
 
-/** Creates a game; `saved` is its progress, `home` the public game of the same kind if this one belongs to a lobby. */
+/** Creates a game from its progress. */
 const createGame = {
   rausschmiss: () => new Game(),
   snake: () => new SnakeGame(),
@@ -88,47 +94,81 @@ const createGame = {
   tiefer: (saved) => new DigGame(saved),
   kapelle: (saved) => new BandGame(saved),
   hoeher: (saved) => new SkyGame(saved),
-  keller: (saved, home) => new CryptGame(saved, Math.random, home),
+  keller: (saved) => new CryptGame(saved, Math.random, vault),
 };
 /** Games whose progress survives a restart. */
 const LASTING = ['tiefer', 'kapelle', 'hoeher', 'keller'];
+/** Keeps the gold and permanent upgrades of KELLERKINDER for all lobbies. Nobody plays in this one. */
+const vault = new CryptGame(loadProgress('keller'));
+
+const fileOf = (save) => `spielstand-${save}`;
+social.mergeLobbies((code, save) => renameProgress(`lobby-${code}`, fileOf(save)), LASTING);
 
 /**
- * Opens a room and loads its progress.
+ * Progress from the time when everybody played in one public round. The administrator can hand it to an account.
  *
- * @param {string} kind - Name of the game.
- * @param {any} [lobby] - Lobby the room belongs to; without one it is the public room.
- * @returns {any} The room.
+ * @returns {Record<string, any>} Saved progress by game, empty if there is none or it has already been moved.
  */
-function createRoom(kind, lobby = null) {
-  const file = LASTING.includes(kind) ? (lobby ? `lobby-${lobby.code}` : kind) : '';
-  const game = createGame[kind](file ? loadProgress(file) : null, lobby ? rooms[kind].game : null);
-  return { kind, lobby, file, game, clients: new Set(), skipped: 0, emptySince: Date.now() };
+function oldProgress() {
+  if (social.setting('adopted')) {
+    return {};
+  }
+  const { record = 0, run = null } = loadProgress('keller') ?? {};
+  const found = { tiefer: loadProgress('tiefer'), kapelle: loadProgress('kapelle'), hoeher: loadProgress('hoeher'), keller: record || run ? { record, run } : null };
+  return Object.fromEntries(Object.entries(found).filter(([, saved]) => saved));
 }
 
-/** All open rooms: the public ones by the name of the game, lobbies as `game~CODE`. */
+/** All rooms with a running game as `game~CODE`. Every lobby has one room per game. */
 const rooms = {};
-for (const kind of Object.keys(createGame)) {
-  rooms[kind] = createRoom(kind);
+
+/** Writes new progress of a room to disk. */
+function flush({ game, save }) {
+  if (save && game.changed) {
+    game.changed = false;
+    vault.changed ||= Boolean(game.home);
+    saveProgress(fileOf(save), game.save());
+  }
 }
 
 /**
- * Finds the room of a path and opens lobbies that are not in memory at the moment.
+ * Finds the room of a path and opens it if it is not in memory at the moment.
  *
- * @param {string} path - `game` or `game~CODE`.
- * @returns {any | null} The room, or `null` if it does not exist.
+ * @param {string} path - `game~CODE`.
+ * @returns {any | null} The room, or `null` if there is no such game or lobby.
  */
 function findRoom(path) {
-  if (Object.hasOwn(rooms, path)) {
-    return rooms[path];
-  }
-  const [kind, code] = path.split('~');
-  const lobby = code ? social.lobby(code) : null;
-  if (!lobby || lobby.game !== kind) {
+  const [kind, code = '', more] = path.split('~');
+  const lobby = social.lobby(code);
+  if (!lobby || more !== undefined || !Object.hasOwn(createGame, kind)) {
     return null;
   }
-  rooms[path] = createRoom(kind, lobby);
+  const save = LASTING.includes(kind) ? social.chosenSave(lobby.owner, kind) : '';
+  const open = rooms[path];
+  // A running game goes on until the owner starts another saved game; an empty one can be swapped right away.
+  if (open && (open.save === save || open.clients.size > 0)) {
+    return open;
+  }
+  if (open) {
+    flush(open);
+  }
+  rooms[path] = { kind, code, save, game: createGame[kind](save ? loadProgress(fileOf(save)) : null), clients: new Set(), skipped: 0, emptySince: Date.now() };
   return rooms[path];
+}
+
+/** Closes a room. Those who still belong to the lobby connect again by themselves and get a fresh one. */
+function closeRoom(path) {
+  const room = rooms[path];
+  if (!room) {
+    return;
+  }
+  delete rooms[path];
+  for (const client of [...room.clients]) {
+    if (admit(client)) {
+      expel(client);
+    }
+  }
+  // Leaving can change the progress once more.
+  flush(room);
 }
 
 /** Clients that use the event stream instead of a WebSocket, by their secret id. */
@@ -160,12 +200,12 @@ function lanUrls() {
 
 /**
  * Handles one decoded client message. Unknown or malformed messages are ignored.
- * Progress belongs to the account, or for guests to the token of the browser tab.
+ * Progress belongs to the account, which was checked before the connection was accepted.
  *
  * @param {any} client - The client that sent the message.
  * @param {string} text - Raw JSON text.
  */
-async function handleMessage(client, text) {
+function handleMessage(client, text) {
   const { game, clients } = client.room;
   if (!clients.has(client)) {
     return;
@@ -179,18 +219,14 @@ async function handleMessage(client, text) {
   if (message === null || typeof message !== 'object') {
     return;
   }
-  if (message.t === 'join' && !client.playerId && !client.joining) {
-    client.joining = true;
-    const account = await accountOf(accounts, client.cookie);
-    client.joining = false;
-    if (!clients.has(client) || !admit(client, account)) {
+  if (message.t === 'join' && !client.playerId) {
+    if (!admit(client)) {
       return;
     }
-    const guest = typeof message.token === 'string' && !message.token.startsWith('user:') ? message.token.slice(0, 64) : '';
-    const token = account ? `user:${account.id}` : guest;
+    const token = `user:${client.account}`;
     for (const other of clients) {
-      if (token && other !== client && other.token === token && other.playerId) {
-        // Same browser tab came back before the old connection timed out.
+      if (other !== client && other.account === client.account && other.playerId) {
+        // Same person came back before the old connection timed out, or uses a second device.
         other.connection.send(JSON.stringify({ t: 'bye' }));
         game.removePlayer(other.playerId);
         other.playerId = 0;
@@ -202,9 +238,10 @@ async function handleMessage(client, text) {
       client.connection.send(JSON.stringify({ t: 'full' }));
       return;
     }
-    client.token = token;
-    client.account = account?.id ?? '';
     client.playerId = player.id;
+    if (client.room.save) {
+      social.notePlayer(client.room.save, client.account);
+    }
     client.connection.send(JSON.stringify({ t: 'you', id: player.id }));
   } else if (client.playerId) {
     if (message.t === 'i') {
@@ -225,49 +262,69 @@ async function handleMessage(client, text) {
 }
 
 /**
- * Checks whether somebody may be in a lobby and turns everybody else away.
+ * Checks whether somebody may be in the lobby of a room and turns everybody else away.
  *
  * @param {any} client - Client with an open connection.
- * @param {{id: string} | null} account - Account of the client.
- * @returns {boolean} Whether the client may stay.
+ * @returns {any | null} The lobby, or `null` if the client had to go.
  */
-function admit(client, account) {
-  const { lobby, kind } = client.room;
-  if (!lobby) {
-    return true;
-  }
+function admit(client) {
   // Friendships and access can change at any time, so ask the database again.
-  const current = social.lobby(lobby.code);
-  if (current && social.mayEnter(current, account?.id ?? '')) {
-    return true;
+  const lobby = social.lobby(client.room.code);
+  if (lobby && social.mayEnter(lobby, client.account)) {
+    return lobby;
   }
-  client.connection.send(JSON.stringify({
-    t: 'denied', guest: !account && current !== null, text: current ? `Diese Lobby ist nur für Freunde von ${current.ownerName}.` : 'Diese Lobby gibt es nicht mehr.', game: kind,
-  }));
+  client.connection.send(JSON.stringify({ t: 'denied', text: lobby ? closedText(lobby) : GONE }));
+  expel(client);
+  return null;
+}
+
+const GONE = 'Diese Lobby gibt es nicht mehr.';
+const closedText = (lobby) => `Die Lobby von ${lobby.ownerName} ist für dich nicht offen. Lass dich einladen.`;
+
+/** Takes a client out of the game at once, even if its browser keeps the connection open. */
+function expel(client) {
+  dismiss(client);
   client.connection.close();
-  return false;
+  setTimeout(() => client.connection.terminate(), 2000).unref();
 }
 
 /**
- * Registers a freshly connected client in its room and sends the initial state. Lobbies check the account first.
+ * Throws out everybody whose session has ended or who may no longer be in a lobby.
  *
- * @param {any} client - Client with an open connection.
+ * @param {string} [id] - Only look at this account.
+ */
+async function recheck(id = '') {
+  const affected = Object.values(rooms).flatMap((room) => [...room.clients]).filter((client) => !id || client.account === id);
+  await Promise.all(affected.map(async (client) => {
+    const account = await accountOf(accounts, client.cookie);
+    if (client.gone) {
+      return;
+    }
+    if (account?.id === client.account) {
+      admit(client);
+    } else {
+      expel(client);
+    }
+  }));
+}
+// Also notices expired sessions and passwords that were reset on the command line.
+setInterval(() => recheck().catch((error) => console.error('  Konto:', error.message)), 20000);
+
+/**
+ * Registers a freshly connected client in its room and sends the initial state.
+ *
+ * @param {any} client - Client with an open connection and a checked account.
  * @param {string} [streamId] - Secret id for clients that send their messages by POST.
  */
-async function welcome(client, streamId = '') {
-  const { lobby } = client.room;
-  if (lobby && !admit(client, await accountOf(accounts, client.cookie))) {
+function welcome(client, streamId = '') {
+  const lobby = admit(client);
+  if (!lobby) {
     return;
   }
-  // The room may have been closed, or the connection lost, while the account was looked up.
-  if (client.gone || findRoom(client.path) !== client.room) {
-    client.connection.close();
-    return;
-  }
+  social.enter(lobby, client.account);
   client.room.clients.add(client);
   client.connection.send(JSON.stringify({
-    t: 'hi', build, urls: lanUrls(), stream: streamId, httpPort: port, httpsPort: port + HTTPS_OFFSET,
-    lobby: lobby ? { code: lobby.code, owner: lobby.ownerName, access: social.lobby(lobby.code)?.access } : null,
+    t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName,
   }));
   client.connection.send(JSON.stringify(client.room.game.info()));
 }
@@ -285,7 +342,7 @@ function dismiss(client) {
   client.playerId = 0;
 }
 
-const createClient = (room, path, req) => ({ room, path, gone: false, account: '', cookie: req.headers.cookie, joining: false, playerId: 0, token: '', connection: null, needsSync: true, ack: null });
+const createClient = (room, account, req) => ({ room, gone: false, account: account.id, cookie: req.headers.cookie, playerId: 0, connection: null, needsSync: true, ack: null });
 
 /**
  * Opens a server-sent event stream. Some phones refuse WebSockets with a self-signed certificate.
@@ -293,11 +350,11 @@ const createClient = (room, path, req) => ({ room, path, gone: false, account: '
  * @param {import('node:http').IncomingMessage} req - The request.
  * @param {import('node:http').ServerResponse} res - The response that stays open.
  * @param {any} room - Room to join.
- * @param {string} path - Path of the room.
+ * @param {{id: string}} account - Checked account of the visitor.
  */
-function openStream(req, res, room, path) {
+function openStream(req, res, room, account) {
   const id = randomUUID();
-  const client = createClient(room, path, req);
+  const client = createClient(room, account, req);
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
   req.socket.setNoDelay(true);
   client.connection = {
@@ -334,8 +391,9 @@ function openStream(req, res, room, path) {
  * @param {import('node:http').IncomingMessage} req - The request.
  * @param {import('node:http').ServerResponse} res - The response.
  * @param {string} id - Secret stream id.
+ * @param {{id: string}} account - Checked account of the sender.
  */
-function receivePost(req, res, id) {
+function receivePost(req, res, id, account) {
   let body = '';
   req.setEncoding('utf8');
   req.on('data', (chunk) => {
@@ -352,7 +410,7 @@ function receivePost(req, res, id) {
     } catch {
       // Answered with 400 below.
     }
-    if (!client || !Array.isArray(messages)) {
+    if (client?.account !== account.id || !Array.isArray(messages)) {
       res.writeHead(400).end();
       return;
     }
@@ -409,10 +467,10 @@ async function readJson(req, res) {
 async function handleAccount(req, res, action) {
   if (req.method === 'GET') {
     const account = await accountOf(accounts, req.headers.cookie);
-    const asked = account ? social.friendsOf(account.id).filter((friend) => friend.state === 'asks').length : 0;
-    reply(res, 200, { name: account?.name ?? '', admin: Boolean(account) && social.isAdmin(account.id), open: social.signupOpen(), asked });
+    reply(res, 200, { name: account?.name ?? '', open: social.signupOpen() });
     return;
   }
+  const signedIn = await accountOf(accounts, req.headers.cookie);
   const data = await readJson(req, res);
   if (data === undefined) {
     return;
@@ -421,74 +479,100 @@ async function handleAccount(req, res, action) {
   const { status, code, cookies } = await changeAccount(accounts, action, data, {
     cookie: req.headers.cookie, address: forwarded || (req.socket.remoteAddress ?? ''), secure: TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https',
   });
+  if (signedIn && (action === 'signout' || action === 'password')) {
+    await recheck(signedIn.id);
+  }
   reply(res, status, { code }, cookies);
 }
 
-/** Path of the room somebody is playing in at the moment, or an empty string. */
+/** When somebody had a page open for the last time, and which lobby it showed. */
+const seen = new Map();
+/** When the owner of a lobby started a game, so the others can follow. */
+const rounds = new Map();
+
+/**
+ * Finds out what somebody is doing at the moment.
+ *
+ * @param {string} id - Account id.
+ * @returns {{status: 'game' | 'online' | 'offline', kind: string, code: string}} Name of the game and lobby code, empty if there is none.
+ */
 function whereIs(id) {
-  for (const [path, room] of Object.entries(rooms)) {
-    for (const client of room.clients) {
+  for (const { clients, kind, code } of Object.values(rooms)) {
+    for (const client of clients) {
       if (client.playerId && client.account === id) {
-        return path;
+        return { status: 'game', kind, code };
       }
     }
   }
-  return '';
+  const { at = 0, code = '' } = seen.get(id) ?? {};
+  const age = Date.now() - at;
+  // Browsers let pages in the background ask only once a minute.
+  return { status: age < 70000 ? 'online' : 'offline', kind: '', code: age < 12000 ? code : '' };
 }
 
-/** Everything the page with friends and lobbies shows to an account. */
-function socialView({ id, name }) {
+const linkTo = (page, code) => `/${page}?lobby=${code}`;
+
+/** Everything the page of a lobby shows, or the reason why it stays closed. */
+function lobbyView(code, id) {
+  const lobby = social.lobby(code);
+  if (!lobby || !social.mayEnter(lobby, id)) {
+    return { error: lobby ? closedText(lobby) : GONE };
+  }
+  return {
+    code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, round: rounds.get(code) ?? 0,
+    saves: LASTING.includes(lobby.game) ? social.savesOf(lobby.owner, lobby.game) : null,
+    members: social.membersOf(code).map((member) => {
+      const { status, kind, code: at } = whereIs(member.id);
+      return { ...member, me: member.id === id, status, here: at === code, kind: at === code ? kind : '' };
+    }),
+  };
+}
+
+/** Everything about friends and lobbies that an account may see. */
+function socialView({ id, name }, code) {
   const friends = social.friendsOf(id).map((friend) => {
-    const path = friend.state === 'friend' ? whereIs(friend.id) : '';
-    const { kind = '', lobby = null } = rooms[path] ?? {};
-    return { ...friend, game: kind, link: kind && (!lobby || social.mayEnter(social.lobby(lobby.code) ?? lobby, id)) ? linkTo(kind, lobby?.code) : '' };
+    if (friend.state !== 'friend') {
+      return friend;
+    }
+    const { status, kind, code: at } = whereIs(friend.id);
+    const lobby = at ? social.lobby(at) : null;
+    return { ...friend, status, kind, link: lobby && social.mayEnter(lobby, id) ? linkTo(kind || 'lobby', at) : '' };
   });
-  const lobbies = social.lobbiesFor(id).map((lobby) => ({
-    code: lobby.code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, link: linkTo(lobby.game, lobby.code),
-    players: rooms[`${lobby.game}~${lobby.code}`]?.game.humanCount() ?? 0,
-  }));
-  return { name, games: GAME_NAMES, friends, lobbies };
+  const present = (lobby) => social.membersOf(lobby.code).filter((member) => whereIs(member.id).code === lobby.code).length;
+  return {
+    name, games: GAME_NAMES, friends, invitations: social.invitationsFor(id), news: social.newsFor(id), lobby: code ? lobbyView(code, id) : null,
+    lobbies: social.lobbiesFor(id).map((lobby) => ({ code: lobby.code, game: lobby.game, owner: lobby.ownerName, mine: lobby.owner === id, present: present(lobby) })),
+  };
 }
 
-const linkTo = (kind, code = '') => `/${kind}${code ? `?lobby=${code}` : ''}`;
-
-/** Sends everybody out of a lobby that was closed and deletes its progress. */
-function destroyLobby(code) {
+/** Deletes a saved game for good; whoever plays it continues with the one that is chosen then. */
+function dropSave(owner, save) {
+  if (!social.deleteSave(owner, save)) {
+    return false;
+  }
   for (const [path, room] of Object.entries(rooms)) {
-    if (room.lobby?.code === code) {
-      delete rooms[path];
-      for (const client of [...room.clients]) {
-        admit(client, null);
-      }
-      if (room.game.home && room.game.changed) {
-        room.game.home.changed = true;
-      }
+    if (room.save === save) {
+      closeRoom(path);
     }
   }
-  deleteProgress(`lobby-${code}`);
+  deleteProgress(fileOf(save));
+  return true;
 }
 
 /**
- * Friends, lobbies and, for the administrator, invitations: `GET /social` and `POST /social/<action>`.
+ * Friends and lobbies: `GET /social` and `POST /social/<action>`.
  *
  * @param {import('node:http').IncomingMessage} req - The request.
  * @param {import('node:http').ServerResponse} res - The response.
  * @param {string} action - Last part of the path.
+ * @param {{id: string, name: string}} account - Checked account of the visitor.
  */
-async function handleSocial(req, res, action) {
-  const account = await accountOf(accounts, req.headers.cookie);
-  if (!account) {
-    reply(res, 401, { code: 'SIGN_IN' });
-    return;
-  }
+async function handleSocial(req, res, action, account) {
   const { id } = account;
-  const admin = social.isAdmin(id);
   if (req.method === 'GET') {
-    if (action === 'admin') {
-      reply(res, admin ? 200 : 403, admin ? social.adminView() : { code: 'FORBIDDEN' });
-    } else {
-      reply(res, 200, socialView(account));
-    }
+    const code = new URL(req.url, 'http://host').searchParams.get('lobby') ?? '';
+    seen.set(id, { at: Date.now(), code });
+    reply(res, 200, socialView(account, code));
     return;
   }
   const data = await readJson(req, res);
@@ -496,87 +580,246 @@ async function handleSocial(req, res, action) {
     return;
   }
   let code = '';
+  let answerData = {};
   if (action === 'friend') {
     code = social.befriend(id, data?.name);
   } else if (action === 'accept') {
     code = social.accept(id, data?.id);
   } else if (action === 'unfriend') {
     social.unfriend(id, data?.id);
-  } else if (action === 'lobby') {
-    const lobby = social.openLobby(id, data);
-    if (!lobby.error) {
-      reply(res, 200, { code: '', link: linkTo(data.game, lobby.code) });
-      return;
+    await recheck();
+  } else if (action === 'read') {
+    social.readNews(id, data?.remove === true);
+  } else if (action === 'search') {
+    answerData = { found: social.search(id, data?.name) };
+  } else if (action === 'own') {
+    const own = social.ownLobby(id);
+    social.changeLobby(id, 'game', { code: own, game: data?.game });
+    answerData = { link: linkTo('lobby', own) };
+  } else if (action === 'invite') {
+    const own = social.invite(id, data?.id);
+    code = own ? '' : 'NOBODY';
+    answerData = { link: linkTo('lobby', own) };
+  } else if (action === 'enter') {
+    const lobby = social.lobby(String(data?.code));
+    if (lobby && social.mayEnter(lobby, id)) {
+      social.enter(lobby, id);
+    } else {
+      code = 'CLOSED';
     }
-    code = lobby.error;
-  } else if (action === 'access') {
-    code = social.setAccess(id, data);
-  } else if (action === 'close') {
-    if (social.closeLobby(id, data?.code)) {
-      destroyLobby(data.code);
+  } else if (action === 'leave') {
+    social.leave(id, data?.code);
+  } else if (action === 'game' || action === 'access' || action === 'kick') {
+    code = social.changeLobby(id, action, data);
+    await recheck();
+  } else if (action === 'start') {
+    const lobby = social.lobby(String(data?.code));
+    if (lobby?.owner === id) {
+      const path = `${lobby.game}~${lobby.code}`;
+      if (rooms[path] && rooms[path].save !== (LASTING.includes(lobby.game) ? social.chosenSave(id, lobby.game) : '')) {
+        closeRoom(path);
+      }
+      rounds.set(lobby.code, Date.now());
+      answerData = { link: linkTo(lobby.game, lobby.code) };
+    } else {
+      code = 'BROKEN';
     }
-  } else if (['signup', 'invite', 'uninvite'].includes(action)) {
-    code = admin ? social.administrate(action, data) : 'FORBIDDEN';
+  } else if (action === 'choose') {
+    code = social.chooseSave(id, data?.id);
+  } else if (action === 'create') {
+    code = !LASTING.includes(data?.game) ? 'BROKEN' : social.createSave(id, data.game, data.name) ? '' : 'TOO_MANY_SAVES';
+  } else if (action === 'delete') {
+    code = dropSave(id, data?.id) ? '' : 'BROKEN';
   } else {
     code = 'BROKEN';
   }
-  reply(res, code === 'FORBIDDEN' ? 403 : code ? 400 : 200, { code });
+  reply(res, code ? 400 : 200, { code, ...(!code && answerData) });
 }
 
-const onRequest = (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://host');
-  const [, kind, name] = url.pathname.split('/');
-  if (req.method === 'POST' && kind === 'send') {
-    receivePost(req, res, name);
+/**
+ * Registration, invitations and accounts: `GET /admin` and `POST /admin/<action>`. Only for the administrator.
+ *
+ * @param {import('node:http').IncomingMessage} req - The request.
+ * @param {import('node:http').ServerResponse} res - The response.
+ * @param {string} action - Last part of the path.
+ * @param {{id: string, name: string}} account - Checked account of the visitor.
+ */
+async function handleAdmin(req, res, action, account) {
+  if (!social.isAdmin(account.id)) {
+    reply(res, 403, { code: 'FORBIDDEN' });
     return;
   }
-  if ((kind === 'account' || kind === 'social') && (req.method === 'POST' || req.method === 'GET')) {
-    (kind === 'account' ? handleAccount : handleSocial)(req, res, name).catch((error) => {
-      console.error('  Konto:', error.message);
-      res.destroy();
+  if (req.method === 'GET') {
+    const view = social.adminView();
+    reply(res, 200, {
+      ...view, accounts: view.accounts.map((entry) => ({ ...entry, ...whereIs(entry.id) })), games: GAME_NAMES,
+      old: Object.keys(oldProgress()),
     });
     return;
   }
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
+  const data = await readJson(req, res);
+  if (data === undefined) {
+    return;
+  }
+  if (action === 'adopt') {
+    const owner = social.all('SELECT id FROM user WHERE id = ?', String(data?.id))[0]?.id;
+    for (const [kind, saved] of Object.entries(owner ? oldProgress() : {})) {
+      const save = social.createSave(owner, kind, 'Alte gemeinsame Runde');
+      if (save) {
+        saveProgress(fileOf(save), saved);
+      }
+    }
+    if (owner) {
+      social.set('adopted', owner);
+    }
+    reply(res, owner ? 200 : 400, { code: owner ? '' : 'BROKEN' });
+    return;
+  }
+  if (!['reset', 'logout', 'remove'].includes(action)) {
+    const code = social.administrate(action, data);
+    reply(res, code ? 400 : 200, { code });
+    return;
+  }
+  const user = social.manageable(data?.id);
+  if (!user) {
+    reply(res, 400, { code: 'NOBODY' });
+    return;
+  }
+  let password = '';
+  if (action === 'reset') {
+    password = randomBytes(9).toString('base64url');
+    await resetPassword(accounts, user.name, password);
+  } else if (action === 'logout') {
+    await endSessions(accounts, user.id);
+  } else {
+    const gone = social.removeAccount(user.id);
+    for (const [path, room] of Object.entries(rooms)) {
+      if (gone.lobbies.includes(room.code)) {
+        closeRoom(path);
+      }
+    }
+    gone.saves.forEach((save) => deleteProgress(fileOf(save)));
+  }
+  await recheck(user.id);
+  reply(res, 200, { code: '', password });
+}
+
+/** Headers of every answer: other sites cannot embed the pages, and browsers do not guess file types. */
+const SAFETY = {
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+};
+/** The only actions that work without being signed in. */
+const PUBLIC_ACTIONS = ['signin', 'signup'];
+
+/** Sends a page or a script. */
+function send(res, type, content) {
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.end(content);
+}
+
+/**
+ * Answers a request. Everything that is not explicitly public needs a valid session, also addresses that do not exist.
+ *
+ * @param {import('node:http').IncomingMessage} req - The request.
+ * @param {import('node:http').ServerResponse} res - The response.
+ */
+async function answer(req, res) {
+  for (const [name, value] of Object.entries(SAFETY)) {
+    res.setHeader(name, value);
+  }
+  if (!URL.canParse(req.url ?? '', 'http://host')) {
+    res.writeHead(400).end();
+    return;
+  }
+  const { pathname, search, searchParams } = new URL(req.url, 'http://host');
+  const [, kind, name] = pathname.split('/');
+  const reading = req.method === 'GET' || req.method === 'HEAD';
+  if (!reading && req.method !== 'POST') {
     res.writeHead(405).end();
     return;
   }
-  const room = kind === 'stream' ? findRoom(name ?? '') : null;
-  if (room) {
-    openStream(req, res, room, name);
+
+  // Public part: whether the server is alive, who is signed in, and signing in.
+  if (reading && pathname === '/health') {
+    send(res, 'text/plain', 'ok');
     return;
   }
-  if (url.pathname === '/status') {
-    const counts = Object.keys(createGame).map((key) => [key, rooms[key].game.humanCount()]);
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ urls: lanUrls(), httpsPort: port + HTTPS_OFFSET, players: Object.fromEntries(counts) }));
+  if (kind === 'account' && (reading ? !name : PUBLIC_ACTIONS.includes(name))) {
+    await handleAccount(req, res, name);
     return;
   }
-  if (!Object.hasOwn(routes, url.pathname)) {
+  const account = await accountOf(accounts, req.headers.cookie);
+  if (!account) {
+    if (reading && pathname === '/konto') {
+      send(res, html, loginPage);
+    } else if (reading && (req.headers.accept ?? '').includes('text/html')) {
+      res.writeHead(302, { Location: `/konto?zu=${encodeURIComponent(pathname + search)}`, 'Cache-Control': 'no-store' }).end();
+    } else {
+      reply(res, 401, { code: 'SIGN_IN' });
+    }
+    return;
+  }
+
+  // Everything below is only for people with an account.
+  if (res.destroyed) {
+    return;
+  }
+  if (kind === 'account' && !reading) {
+    await handleAccount(req, res, name);
+  } else if (kind === 'social') {
+    await handleSocial(req, res, name, account);
+  } else if (kind === 'admin') {
+    await handleAdmin(req, res, name, account);
+  } else if (kind === 'send' && !reading) {
+    receivePost(req, res, name, account);
+  } else if (!reading) {
+    res.writeHead(405).end();
+  } else if (kind === 'stream' && findRoom(name ?? '')) {
+    openStream(req, res, findRoom(name), account);
+  } else if (Object.hasOwn(createGame, pathname.slice(1)) && !searchParams.has('lobby')) {
+    // Games only exist inside of lobbies.
+    res.writeHead(302, { Location: `/lobby?spiel=${pathname.slice(1)}` }).end();
+  } else if (pathname === '/freunde') {
+    res.writeHead(302, { Location: '/#freunde' }).end();
+  } else if (!Object.hasOwn(routes, pathname) || (pathname === '/verwaltung' && !social.isAdmin(account.id))) {
     res.writeHead(404).end();
-    return;
+  } else {
+    const [type, content] = routes[pathname];
+    send(res, type, type === html ? content.replace(ADMIN_SLOT, () => (social.isAdmin(account.id) ? adminLink(pathname) : '')) : content);
   }
-  const [type, content] = routes[url.pathname];
-  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-  res.end(content);
+}
+
+const onRequest = (req, res) => {
+  answer(req, res).catch((error) => {
+    console.error('  Anfrage:', error.message);
+    res.destroy();
+  });
 };
 
 /** Tells the page that its lobby is gone, otherwise it would try to connect forever. */
 function refuse(req, socket, head) {
   const connection = acceptWebSocket(req, socket, head, { onMessage() {}, onClose() {} });
-  connection?.send(JSON.stringify({ t: 'denied', guest: false, text: 'Diese Lobby gibt es nicht mehr.', game: '' }));
+  connection?.send(JSON.stringify({ t: 'denied', text: GONE }));
   connection?.close();
 }
 
-const onUpgrade = (req, socket, head) => {
-  // Pages from before the menu existed connect to the root path.
-  const name = (req.url ?? '').slice(1) || 'rausschmiss';
-  const room = findRoom(name);
+/** Opens a WebSocket, but only for people with an account. */
+async function upgrade(req, socket, head) {
+  const account = await accountOf(accounts, req.headers.cookie);
+  if (socket.destroyed) {
+    return;
+  }
+  if (!account) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const room = findRoom((req.url ?? '').slice(1));
   if (!room) {
     refuse(req, socket, head);
     return;
   }
-  const client = createClient(room, name, req);
+  const client = createClient(room, account, req);
   client.connection = acceptWebSocket(req, socket, head, {
     onMessage: (text) => handleMessage(client, text),
     onClose: () => dismiss(client),
@@ -584,6 +827,15 @@ const onUpgrade = (req, socket, head) => {
   if (client.connection) {
     welcome(client);
   }
+}
+
+const onUpgrade = (req, socket, head) => {
+  // The account is looked up first, and the connection may break in the meantime.
+  socket.on('error', () => socket.destroy());
+  upgrade(req, socket, head).catch((error) => {
+    console.error('  Verbindung:', error.message);
+    socket.destroy();
+  });
 };
 
 const server = createServer(onRequest);
@@ -698,21 +950,15 @@ setInterval(() => {
   }
 }, 1000);
 
-/** Writes the progress of all lasting games to disk if there is anything new, and puts empty lobbies to sleep. */
+/** Writes all new progress to disk and puts empty rooms to sleep. */
 function saveAll() {
-  // Lobbies come first, because dungeon lobbies keep their gold in the public game.
-  for (const room of Object.values(rooms).sort((a, b) => Boolean(b.lobby) - Boolean(a.lobby))) {
-    const { game, file } = room;
-    if (file && game.changed) {
-      game.changed = false;
-      if (game.home) {
-        game.home.changed = true;
-      }
-      saveProgress(file, game.save());
-    }
+  Object.values(rooms).forEach(flush);
+  if (vault.changed) {
+    vault.changed = false;
+    saveProgress('keller', vault.save());
   }
-  for (const [path, { lobby, clients, emptySince }] of Object.entries(rooms)) {
-    if (lobby && clients.size === 0 && Date.now() - emptySince > 60000) {
+  for (const [path, { clients, emptySince }] of Object.entries(rooms)) {
+    if (clients.size === 0 && Date.now() - emptySince > 60000) {
       delete rooms[path];
     }
   }

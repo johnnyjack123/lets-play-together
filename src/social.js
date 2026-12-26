@@ -1,17 +1,26 @@
 import { randomInt } from 'node:crypto';
 
-/** Games that can be played in a lobby, by room name, with the title shown to the players. */
-export const GAME_NAMES = {
-  rausschmiss: 'RAUSSCHMISS', snake: 'SCHLANGENGRUBE', rennen: 'SCHRÄGLAGE', tiefer: 'TIEFER', kapelle: 'KRACHKAPELLE', hoeher: 'HÖHER', keller: 'KELLERKINDER',
+/** Games that can be played in a lobby, by room name, with title, color and a short text for the players. */
+export const GAMES = {
+  rausschmiss: { title: 'RAUSSCHMISS', color: '#ff3d8b', text: 'Alle von der Platte schubsen' },
+  snake: { title: 'SCHLANGENGRUBE', color: '#8df04a', text: 'Snake gegeneinander' },
+  rennen: { title: 'SCHRÄGLAGE', color: '#ff7a2f', text: '3D-Rennen mit Kippen' },
+  tiefer: { title: 'TIEFER', color: '#ffb02e', text: 'Zusammen endlos graben' },
+  kapelle: { title: 'KRACHKAPELLE', color: '#39e0c8', text: 'Zusammen Musik bauen' },
+  hoeher: { title: 'HÖHER', color: '#ff8f5a', text: 'Mit dem Luftschiff zum Mond' },
+  keller: { title: 'KELLERKINDER', color: '#b78bff', text: 'Dungeon Crawler im Team' },
 };
-const ACCESS = ['friends', 'link'];
-const MAX_LOBBIES = 6;
+/** Titles of the games by room name. */
+export const GAME_NAMES = Object.fromEntries(Object.entries(GAMES).map(([id, { title }]) => [id, title]));
+const ACCESS = ['friends', 'invite'];
+const MAX_SAVES = 12;
+const MAX_NEWS = 40;
 const MAX_FRIENDS = 200;
 // Without characters that are easily confused.
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const randomCode = (length) => Array.from({ length }, () => LETTERS[randomInt(LETTERS.length)]).join('');
 
-/** Friends, lobbies, invitation codes and the settings of the administrator, next to the accounts in the same database. */
+/** Friends, lobbies, saved games, invitation codes and the settings of the administrator, next to the accounts in the same database. */
 export class Social {
   /**
    * Creates missing tables.
@@ -27,6 +36,13 @@ export class Social {
       CREATE TABLE IF NOT EXISTS social_friends (a TEXT NOT NULL, b TEXT NOT NULL, asker TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (a, b));
       CREATE INDEX IF NOT EXISTS social_friends_b ON social_friends (b);
       CREATE TABLE IF NOT EXISTS social_lobbies (code TEXT PRIMARY KEY, game TEXT NOT NULL, owner TEXT NOT NULL, access TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS social_members (lobby TEXT NOT NULL, user TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (lobby, user));
+      CREATE INDEX IF NOT EXISTS social_members_user ON social_members (user);
+      CREATE TABLE IF NOT EXISTS social_saves (id TEXT PRIMARY KEY, owner TEXT NOT NULL, game TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, chosen INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS social_players (save TEXT NOT NULL, user TEXT NOT NULL, PRIMARY KEY (save, user));
+      CREATE TABLE IF NOT EXISTS social_news (id INTEGER PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS social_news_user ON social_news (user);
+      UPDATE social_lobbies SET access = 'friends' WHERE access NOT IN ('friends', 'invite');
     `);
     db.prepare("INSERT OR IGNORE INTO social_settings VALUES ('signup', ?)").run(signup ? 'open' : 'closed');
   }
@@ -105,6 +121,7 @@ export class Social {
   settleInvite(code, user) {
     if (user) {
       this.run('UPDATE social_invites SET user = ? WHERE code = ?', user, code);
+      this.notify(this.setting('admin'), 'joined', user);
     } else {
       this.run('UPDATE social_invites SET used = NULL WHERE code = ? AND user IS NULL', code);
     }
@@ -113,14 +130,13 @@ export class Social {
   /**
    * Everything the administrator sees.
    *
-   * @returns {{open: boolean, invites: {code: string, user: string, used: boolean}[], accounts: number}} Settings, newest invitations first.
+   * @returns {{open: boolean, invites: string[], accounts: {id: string, name: string, since: string, admin: boolean}[]}} Settings, and the codes nobody has used yet, newest first.
    */
   adminView() {
     return {
       open: this.signupOpen(),
-      accounts: this.get('SELECT count(*) AS n FROM user').n,
-      invites: this.all('SELECT i.code, i.used, u.name FROM social_invites i LEFT JOIN user u ON u.id = i.user ORDER BY i.used IS NOT NULL, i.created DESC, i.rowid DESC LIMIT 60')
-        .map((row) => ({ code: row.code, used: row.used !== null, user: row.name ?? '' })),
+      accounts: this.all('SELECT id, name, createdAt FROM user ORDER BY name COLLATE NOCASE').map((row) => ({ id: row.id, name: row.name, since: row.createdAt, admin: this.isAdmin(row.id) })),
+      invites: this.all('SELECT code FROM social_invites WHERE used IS NULL ORDER BY created DESC, rowid DESC').map((row) => row.code),
     };
   }
 
@@ -145,6 +161,45 @@ export class Social {
       return 'BROKEN';
     }
     return '';
+  }
+
+  /**
+   * Looks up an account the administrator wants to change.
+   *
+   * @param {unknown} id - Account id.
+   * @returns {{id: string, name: string} | null} The account, or `null` if it is unknown or the administrator itself.
+   */
+  manageable(id) {
+    const row = typeof id === 'string' && !this.isAdmin(id) ? this.get('SELECT id, name FROM user WHERE id = ?', id) : null;
+    return row ? { id: row.id, name: row.name } : null;
+  }
+
+  /**
+   * Deletes an account with its sessions, friendships and lobbies.
+   *
+   * @param {string} id - Account id.
+   * @returns {{lobbies: string[], saves: string[]}} Codes of the lobbies and ids of the saved games that are gone with it.
+   */
+  removeAccount(id) {
+    const lobbies = this.all('SELECT code FROM social_lobbies WHERE owner = ?', id).map((row) => row.code);
+    const saves = this.all('SELECT id FROM social_saves WHERE owner = ?', id).map((row) => row.id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.run('DELETE FROM social_members WHERE user = ? OR lobby IN (SELECT code FROM social_lobbies WHERE owner = ?)', id, id);
+      this.run('DELETE FROM social_lobbies WHERE owner = ?', id);
+      this.run('DELETE FROM social_news WHERE user = ? OR who = ?', id, id);
+      this.run('DELETE FROM social_players WHERE user = ? OR save IN (SELECT id FROM social_saves WHERE owner = ?)', id, id);
+      this.run('DELETE FROM social_saves WHERE owner = ?', id);
+      this.run('DELETE FROM social_friends WHERE a = ? OR b = ?', id, id);
+      this.run('DELETE FROM session WHERE userId = ?', id);
+      this.run('DELETE FROM account WHERE userId = ?', id);
+      this.run('DELETE FROM user WHERE id = ?', id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return { lobbies, saves };
   }
 
   /* ---------- Friends ---------- */
@@ -188,15 +243,18 @@ export class Social {
       return 'YOURSELF';
     }
     const [a, b] = [id, other.id].sort();
-    const row = this.get('SELECT asker FROM social_friends WHERE a = ? AND b = ?', a, b);
-    if (row) {
-      this.run('UPDATE social_friends SET accepted = 1 WHERE a = ? AND b = ? AND asker <> ?', a, b, id);
+    const row = this.get('SELECT asker, accepted FROM social_friends WHERE a = ? AND b = ?', a, b);
+    if (row?.accepted) {
       return '';
+    }
+    if (row) {
+      return row.asker === id ? '' : this.accept(id, other.id);
     }
     if (this.friendsOf(id).length >= MAX_FRIENDS) {
       return 'TOO_MANY';
     }
     this.run('INSERT INTO social_friends (a, b, asker) VALUES (?, ?, ?)', a, b, id);
+    this.notify(other.id, 'asked', id);
     return '';
   }
 
@@ -209,11 +267,15 @@ export class Social {
    */
   accept(id, other) {
     const [a, b] = [id, String(other)].sort();
-    return this.run('UPDATE social_friends SET accepted = 1 WHERE a = ? AND b = ? AND asker = ?', a, b, String(other)) === 1 ? '' : 'NOBODY';
+    if (this.run('UPDATE social_friends SET accepted = 1 WHERE a = ? AND b = ? AND asker = ? AND accepted = 0', a, b, String(other)) === 0) {
+      return 'NOBODY';
+    }
+    this.notify(String(other), 'accepted', id);
+    return '';
   }
 
   /**
-   * Ends a friendship, declines a request or takes it back.
+   * Ends a friendship, declines a request or takes it back. Both also lose their places in each other's lobbies.
    *
    * @param {string} id - Account that decides.
    * @param {unknown} other - Id of the other account.
@@ -221,6 +283,65 @@ export class Social {
   unfriend(id, other) {
     const [a, b] = [id, String(other)].sort();
     this.run('DELETE FROM social_friends WHERE a = ? AND b = ?', a, b);
+    // Requests and invitations that no longer lead anywhere would only confuse.
+    this.run('DELETE FROM social_news WHERE (user = ? AND who = ?) OR (user = ? AND who = ?)', a, b, b, a);
+    for (const [owner, guest] of [[a, b], [b, a]]) {
+      this.run('DELETE FROM social_members WHERE user = ? AND lobby IN (SELECT code FROM social_lobbies WHERE owner = ?)', guest, owner);
+    }
+  }
+
+  /**
+   * Finds accounts by a part of their name.
+   *
+   * @param {string} id - Account that searches.
+   * @param {unknown} name - At least two characters.
+   * @returns {{id: string, name: string, state: string}[]} At most eight accounts, `state` as in `friendsOf` or empty.
+   */
+  search(id, name) {
+    const text = typeof name === 'string' ? name.trim().toLowerCase().slice(0, 14) : '';
+    if (text.length < 2) {
+      return [];
+    }
+    const known = new Map(this.friendsOf(id).map((friend) => [friend.id, friend.state]));
+    return this.all('SELECT id, name FROM user WHERE instr(username, ?) > 0 AND id <> ? ORDER BY instr(username, ?), length(username), username LIMIT 8', text, id, text)
+      .map((row) => ({ id: row.id, name: row.name, state: known.get(row.id) ?? '' }));
+  }
+
+  /* ---------- News ---------- */
+
+  /**
+   * Tells an account that something has happened. The same news from the same person only counts once.
+   *
+   * @param {string} user - Account that gets the news.
+   * @param {'asked' | 'accepted' | 'invited' | 'joined'} kind - Friend request, accepted request, invitation to a lobby,
+   *   or, for the administrator, a new account with an invitation code.
+   * @param {string} who - Account that caused it.
+   */
+  notify(user, kind, who) {
+    this.run('DELETE FROM social_news WHERE user = ? AND kind = ? AND who = ?', user, kind, who);
+    this.run('INSERT INTO social_news (user, kind, who, at) VALUES (?, ?, ?, ?)', user, kind, who, Date.now());
+    this.run('DELETE FROM social_news WHERE user = ? AND id NOT IN (SELECT id FROM social_news WHERE user = ? ORDER BY id DESC LIMIT ?)', user, user, MAX_NEWS);
+  }
+
+  /**
+   * News of an account, the latest first.
+   *
+   * @param {string} id - Account id.
+   * @returns {{id: number, kind: string, who: string, name: string, at: number, fresh: boolean}[]} `fresh` until `readNews`.
+   */
+  newsFor(id) {
+    return this.all('SELECT n.id, n.kind, n.who, u.name, n.at, n.seen FROM social_news n JOIN user u ON u.id = n.who WHERE n.user = ? ORDER BY n.id DESC', id)
+      .map(({ seen, ...row }) => ({ ...row, fresh: seen === 0 }));
+  }
+
+  /**
+   * Marks all news as read, or deletes them.
+   *
+   * @param {string} id - Account id.
+   * @param {boolean} remove - Whether to delete them.
+   */
+  readNews(id, remove) {
+    this.run(remove ? 'DELETE FROM social_news WHERE user = ?' : 'UPDATE social_news SET seen = 1 WHERE user = ?', id);
   }
 
   /* ---------- Lobbies ---------- */
@@ -236,68 +357,255 @@ export class Social {
     return row ? { ...row } : null;
   }
 
-  /**
-   * Whether somebody may enter a lobby.
-   *
-   * @param {{owner: string, access: string}} lobby - The lobby.
-   * @param {string} id - Account id, empty for guests.
-   * @returns {boolean} The owner always may, friends of the owner too, everybody else only with open access.
-   */
-  mayEnter(lobby, id) {
-    return lobby.access === 'link' || (id !== '' && (lobby.owner === id || this.areFriends(lobby.owner, id)));
+  /** Place of an account in a lobby: `member`, `invited`, `banned` or empty. */
+  placeOf(code, id) {
+    return this.get('SELECT state FROM social_members WHERE lobby = ? AND user = ?', code, id)?.state ?? '';
   }
 
   /**
-   * Own lobbies and those of friends.
+   * Whether somebody may enter a lobby. Only the owner and friends of the owner ever can.
+   *
+   * @param {{code: string, owner: string, access: string}} lobby - The lobby.
+   * @param {string} id - Account id.
+   * @returns {boolean} With the access `invite` friends also need an invitation; nobody who was thrown out gets in.
+   */
+  mayEnter(lobby, id) {
+    if (lobby.owner === id) {
+      return true;
+    }
+    if (!this.areFriends(lobby.owner, id)) {
+      return false;
+    }
+    const place = this.placeOf(lobby.code, id);
+    return place !== 'banned' && (lobby.access === 'friends' || place !== '');
+  }
+
+  /**
+   * The lobby of an account. It is created when it is needed for the first time.
+   *
+   * @param {string} id - Account id of the owner.
+   * @returns {string} Lobby code.
+   */
+  ownLobby(id) {
+    const row = this.get('SELECT code FROM social_lobbies WHERE owner = ? ORDER BY created DESC, rowid DESC LIMIT 1', id);
+    if (row) {
+      return row.code;
+    }
+    const code = randomCode(6);
+    this.run('INSERT INTO social_lobbies VALUES (?, ?, ?, ?, ?)', code, 'keller', id, 'friends', Date.now());
+    return code;
+  }
+
+  /**
+   * Own lobbies and those of friends that are open for this account.
    *
    * @param {string} id - Account id.
    * @returns {any[]} Lobbies as returned by `lobby`, own ones first.
    */
   lobbiesFor(id) {
-    const friends = this.friendsOf(id).filter((friend) => friend.state === 'friend').map((friend) => friend.id);
-    const marks = [id, ...friends].map(() => '?').join();
-    return this.all(`SELECT l.code, l.game, l.owner, l.access, u.name AS ownerName FROM social_lobbies l JOIN user u ON u.id = l.owner WHERE l.owner IN (${marks}) ORDER BY l.owner <> ?, l.created DESC`, id, ...friends, id)
+    const owners = [id, ...this.friendsOf(id).filter((friend) => friend.state === 'friend').map((friend) => friend.id)];
+    return this.all(`SELECT l.code, l.game, l.owner, l.access, u.name AS ownerName FROM social_lobbies l JOIN user u ON u.id = l.owner WHERE l.owner IN (${owners.map(() => '?').join()}) ORDER BY l.owner <> ?, u.name COLLATE NOCASE`, ...owners, id)
+      .map((row) => ({ ...row })).filter((lobby) => this.mayEnter(lobby, id));
+  }
+
+  /**
+   * Open invitations of an account.
+   *
+   * @param {string} id - Account id.
+   * @returns {{code: string, owner: string, ownerId: string, game: string}[]} Lobbies with name and id of the owner.
+   */
+  invitationsFor(id) {
+    return this.all("SELECT l.code, l.game, u.name AS owner, l.owner AS ownerId FROM social_members m JOIN social_lobbies l ON l.code = m.lobby JOIN user u ON u.id = l.owner WHERE m.user = ? AND m.state = 'invited'", id)
       .map((row) => ({ ...row }));
   }
 
   /**
-   * Opens a lobby.
+   * People in a lobby.
+   *
+   * @param {string} code - Lobby code.
+   * @returns {{id: string, name: string, state: string}[]} The owner first (`owner`), then `member` and `invited`.
+   */
+  membersOf(code) {
+    return this.all("SELECT u.id, u.name, 'owner' AS state FROM social_lobbies l JOIN user u ON u.id = l.owner WHERE l.code = ?", code)
+      .concat(this.all("SELECT u.id, u.name, m.state FROM social_members m JOIN user u ON u.id = m.user WHERE m.lobby = ? AND m.state <> 'banned' ORDER BY m.state DESC, u.name COLLATE NOCASE", code))
+      .map((row) => ({ ...row }));
+  }
+
+  /** Notes the place of somebody in a lobby. */
+  setPlace(code, id, state) {
+    this.run('INSERT INTO social_members VALUES (?, ?, ?) ON CONFLICT (lobby, user) DO UPDATE SET state = excluded.state', code, id, state);
+  }
+
+  /**
+   * Makes somebody a member of a lobby. The caller has to check `mayEnter` first.
+   *
+   * @param {{code: string, owner: string}} lobby - The lobby.
+   * @param {string} id - Account id.
+   */
+  enter(lobby, id) {
+    if (lobby.owner !== id && this.placeOf(lobby.code, id) !== 'member') {
+      this.setPlace(lobby.code, id, 'member');
+    }
+  }
+
+  /**
+   * Invites a friend to the own lobby. Also lets somebody back in who was thrown out.
    *
    * @param {string} id - Account id of the owner.
-   * @param {any} data - `game` and `access`.
-   * @returns {{code: string, error: string}} Code of the new lobby, or an error code.
+   * @param {unknown} other - Account id of the friend.
+   * @returns {string} Code of the lobby, or an empty string if they are not friends.
    */
-  openLobby(id, data) {
-    if (typeof data?.game !== 'string' || !Object.hasOwn(GAME_NAMES, data.game) || !ACCESS.includes(data.access)) {
-      return { code: '', error: 'BROKEN' };
+  invite(id, other) {
+    if (typeof other !== 'string' || !this.areFriends(id, other)) {
+      return '';
     }
-    if (this.get('SELECT count(*) AS n FROM social_lobbies WHERE owner = ?', id).n >= MAX_LOBBIES) {
-      return { code: '', error: 'TOO_MANY_LOBBIES' };
+    const code = this.ownLobby(id);
+    if (this.placeOf(code, other) !== 'member') {
+      this.setPlace(code, other, 'invited');
+      this.notify(other, 'invited', id);
     }
-    const code = randomCode(6);
-    this.run('INSERT INTO social_lobbies VALUES (?, ?, ?, ?, ?)', code, data.game, id, data.access, Date.now());
-    return { code, error: '' };
+    return code;
   }
 
   /**
-   * Changes who may enter. Only for the owner.
-   *
-   * @param {string} id - Account id.
-   * @param {any} data - `code` and `access`.
-   * @returns {string} Error code, empty on success.
-   */
-  setAccess(id, data) {
-    return ACCESS.includes(data?.access) && this.run('UPDATE social_lobbies SET access = ? WHERE code = ? AND owner = ?', data.access, String(data.code), id) === 1 ? '' : 'BROKEN';
-  }
-
-  /**
-   * Closes a lobby for good. Only for the owner.
+   * Leaves a lobby or declines an invitation.
    *
    * @param {string} id - Account id.
    * @param {unknown} code - Lobby code.
-   * @returns {boolean} Whether there was such a lobby.
    */
-  closeLobby(id, code) {
-    return this.run('DELETE FROM social_lobbies WHERE code = ? AND owner = ?', String(code), id) === 1;
+  leave(id, code) {
+    this.run("DELETE FROM social_members WHERE lobby = ? AND user = ? AND state <> 'banned'", String(code), id);
+  }
+
+  /**
+   * Changes a lobby. Only for the owner.
+   *
+   * @param {string} id - Account id.
+   * @param {string} action - `game` with the next game, `access` with who may enter, or `kick` with the `id` of a guest.
+   * @param {any} data - `code` of the lobby and the value.
+   * @returns {string} Error code, empty on success.
+   */
+  changeLobby(id, action, data) {
+    const lobby = this.lobby(String(data?.code));
+    if (lobby?.owner !== id) {
+      return 'BROKEN';
+    }
+    if (action === 'game' && typeof data.game === 'string' && Object.hasOwn(GAME_NAMES, data.game)) {
+      this.run('UPDATE social_lobbies SET game = ? WHERE code = ?', data.game, lobby.code);
+    } else if (action === 'access' && ACCESS.includes(data.access)) {
+      this.run('UPDATE social_lobbies SET access = ? WHERE code = ?', data.access, lobby.code);
+    } else if (action === 'kick' && typeof data.id === 'string' && this.areFriends(id, data.id)) {
+      this.setPlace(lobby.code, data.id, 'banned');
+    } else {
+      return 'BROKEN';
+    }
+    return '';
+  }
+
+  /* ---------- Saved games ---------- */
+
+  /**
+   * Saved games of an account for one game, the oldest first.
+   *
+   * @param {string} owner - Account id.
+   * @param {string} game - Name of the game.
+   * @returns {{id: string, name: string, chosen: boolean, people: string}[]} `people` lists everybody who has played there.
+   */
+  savesOf(owner, game) {
+    return this.all("SELECT s.id, s.name, s.chosen, (SELECT group_concat(u.name, ', ') FROM social_players p JOIN user u ON u.id = p.user WHERE p.save = s.id) AS people FROM social_saves s WHERE s.owner = ? AND s.game = ? ORDER BY s.created, s.rowid", owner, game)
+      .map((row) => ({ id: row.id, name: row.name, chosen: row.chosen === 1, people: row.people ?? '' }));
+  }
+
+  /**
+   * The saved game an account continues with. The first one is created when it is needed.
+   *
+   * @param {string} owner - Account id.
+   * @param {string} game - Name of the game.
+   * @returns {string} Id of the saved game.
+   */
+  chosenSave(owner, game) {
+    const row = this.get('SELECT id FROM social_saves WHERE owner = ? AND game = ? ORDER BY chosen DESC, created DESC LIMIT 1', owner, game);
+    return row?.id ?? this.createSave(owner, game, '');
+  }
+
+  /**
+   * Creates a saved game and chooses it.
+   *
+   * @param {string} owner - Account id.
+   * @param {string} game - Name of the game.
+   * @param {unknown} name - Name shown in the lobby; without one it gets a number.
+   * @returns {string} Id, or an empty string if there are too many.
+   */
+  createSave(owner, game, name) {
+    const count = this.get('SELECT count(*) AS n FROM social_saves WHERE owner = ? AND game = ?', owner, game).n;
+    if (count >= MAX_SAVES) {
+      return '';
+    }
+    const id = randomCode(12);
+    const title = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 28) : '';
+    this.run('INSERT INTO social_saves VALUES (?, ?, ?, ?, ?, 0)', id, owner, game, title || `Spielstand ${count + 1}`, Date.now());
+    this.chooseSave(owner, id);
+    return id;
+  }
+
+  /**
+   * Chooses the saved game to continue with.
+   *
+   * @param {string} owner - Account id.
+   * @param {unknown} id - Id of the saved game.
+   * @returns {string} Error code, empty on success.
+   */
+  chooseSave(owner, id) {
+    const save = this.get('SELECT game FROM social_saves WHERE id = ? AND owner = ?', String(id), owner);
+    if (!save) {
+      return 'BROKEN';
+    }
+    this.run('UPDATE social_saves SET chosen = (id = ?) WHERE owner = ? AND game = ?', String(id), owner, save.game);
+    return '';
+  }
+
+  /**
+   * Deletes a saved game. The caller has to delete its file.
+   *
+   * @param {string} owner - Account id.
+   * @param {unknown} id - Id of the saved game.
+   * @returns {boolean} Whether it belonged to the account.
+   */
+  deleteSave(owner, id) {
+    if (this.run('DELETE FROM social_saves WHERE id = ? AND owner = ?', String(id), owner) === 0) {
+      return false;
+    }
+    this.run('DELETE FROM social_players WHERE save = ?', String(id));
+    return true;
+  }
+
+  /**
+   * Notes that somebody has played a saved game.
+   *
+   * @param {string} save - Id of the saved game.
+   * @param {string} user - Account id.
+   */
+  notePlayer(save, user) {
+    this.run('INSERT OR IGNORE INTO social_players VALUES (?, ?)', save, user);
+  }
+
+  /**
+   * Turns the lobbies of version 1.2, which had one game each, into saved games. Everybody keeps the newest lobby.
+   *
+   * @param {(code: string, save: string) => void} move - Renames the file of a lobby to that of a saved game.
+   * @param {string[]} lasting - Games with progress.
+   */
+  mergeLobbies(move, lasting) {
+    if (this.setting('merged')) {
+      return;
+    }
+    for (const { code, game, owner } of this.all('SELECT code, game, owner FROM social_lobbies ORDER BY created')) {
+      const save = lasting.includes(game) ? this.createSave(owner, game, '') : '';
+      if (save) {
+        move(code, save);
+      }
+    }
+    this.run('DELETE FROM social_lobbies WHERE EXISTS (SELECT 1 FROM social_lobbies n WHERE n.owner = social_lobbies.owner AND (n.created > social_lobbies.created OR (n.created = social_lobbies.created AND n.rowid > social_lobbies.rowid)))');
+    this.set('merged', 'yes');
   }
 }

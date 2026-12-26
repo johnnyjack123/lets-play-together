@@ -2,13 +2,12 @@
  * Browser part of the racing game: tilt steering and a small WebGL renderer for low-poly worlds.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
  * @param {(control: number[][]) => any} buildTrack - Shared circuit builder.
  */
-export function runRace(createKit, createQr, createNetcode, motion, buildTrack) {
+export function runRace(createKit, createNetcode, motion, buildTrack) {
   const TAU = Math.PI * 2;
   const GROUND = -3;
   const ITEMS = {
@@ -31,7 +30,7 @@ export function runRace(createKit, createQr, createNetcode, motion, buildTrack) 
     jump: (a, b) => Math.abs(a.dist - b.dist) > 25,
   });
 
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'rennen',
     champion: '{a} holt den Pokal!',

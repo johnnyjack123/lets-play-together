@@ -2,12 +2,11 @@
  * Browser toolkit shared by the games: connection, join screen, scores, messages and sound.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator for the join link.
  * @param {{room: string, net: any, names: string[], champion: string, onMessage?: (message: any) => void, onInfo?: (info: any) => void,
  *   onJoin?: () => void, beforeJoin?: () => void, onLost?: () => void}} options - Room name, netcode, texts and callbacks.
  * @returns {any} Helpers and live state used by the individual games.
  */
-export function createKit(createQr, options) {
+export function createKit(options) {
   const COLORS = [
     '#ff3d8b', '#2fe6d0', '#ffcf3a', '#7b6cff', '#ff7a2f', '#8df04a', '#39b0ff', '#e05cff',
     '#ff5454', '#f5f0e6', '#1fc47e', '#ffa3c4', '#b98d5e', '#9fdcff', '#c8c22e', '#8f9bb8',
@@ -120,17 +119,21 @@ export function createKit(createQr, options) {
         kit.banner('Verbindung weg', 'Ich versuche es gleich noch mal');
       }
       setTimeout(connect, 1000);
+      checkSession();
     }
   }
 
+  /** The server closes the connection when the session ends; then only signing in again helps. */
+  function checkSession() {
+    fetch('/account').then((response) => response.json()).then(({ name }) => {
+      if (!name) {
+        location.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
+      }
+    }).catch(() => {});
+  }
+
   function requestJoin() {
-    let token = store.get('sessionStorage', 'rs-token');
-    if (!token) {
-      // crypto.randomUUID() does not exist on plain http pages.
-      token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      store.set('sessionStorage', 'rs-token', token);
-    }
-    kit.send({ t: 'join', name: $('name').value, token });
+    kit.send({ t: 'join', name: $('name').value });
   }
 
   function receive(message) {
@@ -163,10 +166,7 @@ export function createKit(createQr, options) {
       store.set('sessionStorage', 'rs-rejoin', '');
       $('status').textContent = '';
       kit.banner('', '');
-      if (message.lobby) {
-        $('lobby').textContent = `Lobby von ${message.lobby.owner}, ${message.lobby.access === 'link' ? 'offen für alle mit dem Link' : 'nur für Freunde'}`;
-      }
-      showLink(message);
+      $('lobby').textContent = `Lobby von ${message.lobby}`;
       if (wantsToPlay) {
         requestJoin();
       }
@@ -182,7 +182,7 @@ export function createKit(createQr, options) {
       kicked = true;
       wantsToPlay = false;
       $('go').disabled = true;
-      $('status').textContent = message.guest ? `${message.text} Melde dich an, falls du dazugehörst.` : message.text;
+      $('status').textContent = message.text;
       $('join').hidden = false;
       $('hud').hidden = true;
       kit.banner('', '');
@@ -201,35 +201,6 @@ export function createKit(createQr, options) {
     }
     options.onMessage?.(message);
   }
-
-  function showLink({ urls, httpPort, httpsPort }) {
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    // The own HTTPS twin has a certificate warning, so others are better off with the plain address.
-    const twin = location.protocol === 'https:' && location.port === String(httpsPort);
-    const origin = local && urls.length > 0 ? urls[0] : twin ? `http://${location.hostname}:${httpPort}` : location.origin;
-    kit.drawQr($('qr'), origin + pagePath);
-    $('url').textContent = origin + pagePath;
-  }
-
-  kit.drawQr = (target, url) => {
-    const grid = createQr(url);
-    target.hidden = !grid;
-    if (!grid) {
-      return;
-    }
-    const quiet = 4;
-    const scale = 8;
-    target.width = target.height = (grid.length + quiet * 2) * scale;
-    const g = target.getContext('2d');
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, target.width, target.height);
-    g.fillStyle = '#0b0820';
-    grid.forEach((row, y) => row.forEach((dark, x) => {
-      if (dark) {
-        g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
-      }
-    }));
-  };
 
   let lastControl = '';
   let lastControlAt = 0;
@@ -416,11 +387,6 @@ export function createKit(createQr, options) {
 
   $('name').value = store.get('localStorage', 'rs-name') || pick(options.names);
   fetch('/account').then((response) => response.json()).then(({ name }) => {
-    const link = $('account');
-    link.textContent = name ? `Angemeldet: ${name}` : 'Anmelden, damit dein Fortschritt bleibt';
-    link.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
-    $('friends').href = `/freunde?spiel=${options.room}`;
-    link.hidden = false;
     if (name && !store.get('localStorage', 'rs-name')) {
       $('name').value = name;
     }

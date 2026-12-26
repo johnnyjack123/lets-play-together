@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +42,18 @@ export function loadProgress(name) {
     renameSync(file, `${file}.broken`);
     console.error(`  Spielstand war beschädigt und liegt jetzt als ${name}.json.broken im Ordner save.`);
     return null;
+  }
+}
+
+/**
+ * Gives progress a new name, unless there already is something with that name.
+ *
+ * @param {string} from - Old name; must not come from a client.
+ * @param {string} to - New name; must not come from a client.
+ */
+export function renameProgress(from, to) {
+  if (existsSync(fileOf(from)) && !existsSync(fileOf(to))) {
+    renameSync(fileOf(from), fileOf(to));
   }
 }
 
