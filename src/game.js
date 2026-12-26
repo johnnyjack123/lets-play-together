@@ -1,3 +1,4 @@
+import { NORMAL } from './difficulty.js';
 import { dashBlob, moveBlob, steerBlob } from './motion.js';
 
 const TAU = Math.PI * 2;
@@ -35,6 +36,8 @@ export class Game {
     /** Current phase: `wait`, `ready`, `play`, `end` or `podium`. @type {string} */
     this.phase = 'wait';
     this.savedScores = new Map();
+    /** Chosen difficulty, an index in `DIFFICULTIES`. @type {number} */
+    this.difficulty = NORMAL;
     this.nextId = 1;
     this.time = 0;
     this.events = [];
@@ -368,7 +371,10 @@ export class Game {
         return top.stats[key] > 0 ? { id: top.id, name: top.name, value: top.stats[key] } : null;
       };
       this.podium = {
-        ranking: ranking.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score })),
+        ranking: ranking.map((p) => ({
+          id: p.id, name: p.name, color: p.color, score: p.score,
+          note: `${p.stats.kills} ${p.stats.kills === 1 ? 'Rauswurf' : 'Rauswürfe'}, ${p.stats.tomatoes} Tomatentreffer, ${p.stats.lemming} Mal selbst gesprungen`,
+        })),
         awards: {
           kills: best('kills'), lemming: best('lemming'),
           tomatoes: best('tomatoes'), dashes: best('dashes'),
@@ -505,7 +511,7 @@ export class Game {
     if (p.think > 0) {
       return;
     }
-    p.think = 0.1 + this.random() * 0.14;
+    p.think = (0.1 + this.random() * 0.14) * [2.6, 1, 0.65, 0.4][this.difficulty];
     if (p.state === 'ghost') {
       if (this.random() < 0.15) {
         const angle = this.random() * TAU;
@@ -526,7 +532,10 @@ export class Game {
         bestDistance = distance;
       }
     }
-    let goal = best ?? { x: 0, y: 0 };
+    // Good bots aim at where somebody is going to be.
+    const lead = [0, 0, 0.1, 0.18][this.difficulty];
+    let goal = best ? { x: best.x + best.vx * lead, y: best.y + best.vy * lead } : { x: 0, y: 0 };
+    const hunting = goal;
     for (const item of this.items) {
       if (Math.hypot(item.x - p.x, item.y - p.y) < Math.min(220, bestDistance)) {
         goal = item;
@@ -559,17 +568,18 @@ export class Game {
         dy = (p.y - bomb.y) / distance;
       }
     }
-    dx += (this.random() - 0.5) * 0.5;
-    dy += (this.random() - 0.5) * 0.5;
+    const clumsy = [1.3, 0.5, 0.25, 0.08][this.difficulty];
+    dx += (this.random() - 0.5) * clumsy;
+    dy += (this.random() - 0.5) * clumsy;
     length = Math.max(1, Math.hypot(dx, dy));
     p.ix = dx / length;
     p.iy = dy / length;
     // Do not dash if missing the target would end beyond the edge or in the hole.
     const landing = Math.hypot(p.x + p.ix * 200, p.y + p.iy * 200);
     if (landing > this.radius - 15 || landing < hole + 20) {
-      safe = safe && this.random() < 0.12;
+      safe = safe && this.random() < [0.3, 0.12, 0.05, 0.02][this.difficulty];
     }
-    if (safe && goal === best && bestDistance < 210 && this.random() < 0.3) {
+    if (safe && best && goal === hunting && bestDistance < 210 && this.random() < 0.3) {
       this.action(p.id);
     }
   }

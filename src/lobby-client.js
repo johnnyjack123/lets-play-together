@@ -1,7 +1,9 @@
 /**
  * Page of a lobby: people, choice of game and saved game, common start. Runs in the browser after `runSocial`.
+ *
+ * @param {Record<string, string>} DIFFICULTY_TEXTS - What the difficulty changes, by game.
  */
-export function runLobby() {
+export function runLobby(DIFFICULTY_TEXTS) {
   const { element, button, link, sure, person, statusText, post, act, refresh, invite, openPanel, onData } = window.social;
   const $ = (id) => document.getElementById(id);
   const query = new URLSearchParams(location.search);
@@ -110,6 +112,11 @@ export function runLobby() {
       tile.setAttribute('aria-pressed', String(tile.dataset.game === lobby.game));
       tile.disabled = !lobby.mine;
     }
+    for (const choice of document.querySelectorAll('[data-level]')) {
+      choice.setAttribute('aria-pressed', String(Number(choice.dataset.level) === lobby.level));
+      choice.disabled = !lobby.mine;
+    }
+    $('levelText').textContent = DIFFICULTY_TEXTS[lobby.game];
     $('start').textContent = lobby.mine ? `${games[lobby.game]} starten` : lobby.members.some(({ kind }) => kind === lobby.game) ? `Mitspielen: ${games[lobby.game]}` : 'Schon mal reingehen';
     $('waiting').textContent = lobby.mine ? '' : `${lobby.owner} sucht das Spiel aus und startet. Du kommst dann automatisch mit.`;
     $('access').value = lobby.access;
@@ -128,6 +135,9 @@ export function runLobby() {
 
   for (const tile of document.querySelectorAll('[data-game]')) {
     tile.addEventListener('click', () => run('game', { code, game: tile.dataset.game }));
+  }
+  for (const choice of document.querySelectorAll('[data-level]')) {
+    choice.addEventListener('click', () => run('level', { code, level: Number(choice.dataset.level) }));
   }
   $('start').addEventListener('click', () => {
     if (current.mine) {

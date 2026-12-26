@@ -1,3 +1,5 @@
+import { NORMAL } from './difficulty.js';
+
 const COLOR_COUNT = 16;
 
 /**
@@ -20,6 +22,8 @@ export class Roster {
     /** Set when `info()` changed and must be sent again. @type {boolean} */
     this.dirty = true;
     this.savedScores = new Map();
+    /** Chosen difficulty, an index in `DIFFICULTIES`. @type {number} */
+    this.difficulty = NORMAL;
     this.nextId = 1;
   }
 
@@ -140,12 +144,13 @@ export class Roster {
   /**
    * Players sorted by score, best first.
    *
-   * @returns {{id: number, name: string, color: number, score: number}[]} Serializable ranking.
+   * @param {(p: any) => string} [note] - Text below the name, for example about hits.
+   * @returns {{id: number, name: string, color: number, score: number, note: string}[]} Serializable ranking.
    */
-  ranking() {
+  ranking(note = () => '') {
     return [...this.players.values()]
       .sort((a, b) => b.score - a.score)
-      .map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score }));
+      .map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, note: note(p) }));
   }
 
   /**

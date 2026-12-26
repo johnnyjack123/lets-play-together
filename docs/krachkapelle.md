@@ -119,6 +119,7 @@ Zwölf Geräusche, Reihenfolge fest: Tröte, Applaus, Bumm, Sirene, Laser, Scrat
 
 Es ist immer höchstens ein Wunsch offen. Nach Beitritt dauert es 6 Sekunden bis zum ersten, danach je 5 Sekunden Pause.
 
+- **Schwierigkeit** (`difficulty`, 0 bis 3, stellt der Gastgeber in der Lobby ein): Zeit × 1,6 / 1 / 0,75 / 0,55, Fans je Wunsch × 0,8 / 1 / 1,3 / 1,7, Verlust 0 / 3 / 5 / 8 %. Die Zahlen hier gelten für Normal.
 - **Raster-Wünsche** (50 Sekunden): Die Bedingung muss 2,5 Sekunden am Stück erfüllt sein, damit man sie auch hört. Stumme Spuren zählen nicht.
 - **Live-Wünsche** (`live: true`, 35 Sekunden): zählen Aktionen seit Beginn des Wunsches und gelten praktisch sofort.
 - Ein Raster-Wunsch, der schon erfüllt ist, und der zuletzt gestellte werden nicht ausgewählt.
@@ -195,7 +196,7 @@ Von oben nach unten:
 - Tippen setzt oder löscht, Ziehen malt weiter mit demselben Zustand. Mehrere Finger gehen.
 - Tasten 1 bis 9 und 0 spielen die ersten zehn Geräusche.
 - Bei „Bewegung reduzieren“ (`kit.calm`) entfällt das Farbflackern im Drop.
-- 🔇 schaltet nur das eigene Gerät stumm. 💬 (Taste C) öffnet den Chat der Lobby, er gehört nicht zum Spiel (`src/social-client.js`). Solange er offen ist, gehen die Tasten 1 bis 8 an den Chat. Empfohlen: PC an die Boxen, Handys stumm.
+- 🔇 schaltet nur das eigene Gerät stumm. 💬 (Taste C) öffnet den Chat der Lobby, er gehört nicht zum Spiel (`src/social-client.js`). Taste V öffnet dort die Sounds. Solange er offen ist, gehen die Zahlentasten an den Chat. Die letzten Zeilen stehen unten links; damit sie das Raster nicht verdecken, setzt `band-client.js` die CSS-Variable `--chat-bottom`. Empfohlen: PC an die Boxen, Handys stumm.
 
 ## 11. Häufige Erweiterungen
 

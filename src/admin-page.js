@@ -25,13 +25,18 @@ ${nav('/verwaltung')}
 <p>Früher haben alle in einer offenen Runde gespielt. Diesen Stand kann ein Konto als eigenen Spielstand übernehmen: <strong id="oldGames"></strong></p>
 <form id="adopt"><label>Wer bekommt ihn?<select id="owner"></select></label><button class="small">Übergeben</button></form>
 </div>
-<div class="tabs"><button type="button" id="accountsTab"></button><button type="button" id="invitesTab"></button></div>
+<div class="tabs"><button type="button" id="accountsTab"></button><button type="button" id="invitesTab"></button><button type="button" id="wishesTab"></button></div>
 <div id="message" class="message" role="alert"></div>
 <section id="accounts"></section>
 <section id="invites" hidden>
 <p>Jeder Code gilt für genau ein neues Konto und verschwindet hier, sobald er eingelöst ist. Der Link trägt den Code gleich ein.</p>
 <p><button id="invite" class="small">Neuen Code erzeugen</button></p>
 <div id="codes"></div>
+</section>
+<section id="wishes" hidden>
+<p>Ideen, die eure Leute im Chatfenster unter „Idee“ abgeschickt haben. Bei „Umgesetzt“ bekommt die Person eine Nachricht.</p>
+<p id="copyAll"></p>
+<div id="ideas"></div>
 </section>
 </main>
 <script>
@@ -127,12 +132,21 @@ function inviteRow(code) {
   row.append(info, copyButton('Link kopieren', location.origin + '/konto?code=' + code, '', note), copyButton('Code kopieren', nice, 'second', note), sure('Löschen', 'Sicher?', () => act('uninvite', { code })));
   return row;
 }
+function wishRow({ id, name, game, text, at }, games) {
+  const row = element('div', '', 'row');
+  const info = element('div', '');
+  info.append(element('span', text), element('small', name + ', ' + (games[game] || 'allgemein') + ', ' + new Date(at).toLocaleDateString('de-DE')));
+  info.style.flexBasis = '100%';
+  row.append(info, button('Umgesetzt', '', () => act('done', { id })), sure('Löschen', 'Sicher?', () => act('drop', { id })));
+  return row;
+}
+const HASHES = { accounts: '#konten', invites: '#einladungen', wishes: '#ideen' };
 function choose(tab) {
-  for (const name of ['accounts', 'invites']) {
+  for (const name of Object.keys(HASHES)) {
     $(name).hidden = name !== tab;
     $(name + 'Tab').setAttribute('aria-pressed', String(name === tab));
   }
-  history.replaceState(null, '', tab === 'invites' ? '#einladungen' : '#konten');
+  history.replaceState(null, '', HASHES[tab]);
 }
 async function show() {
   const response = await fetch('/admin');
@@ -140,13 +154,17 @@ async function show() {
     location.href = '/';
     return;
   }
-  const { open, accounts, invites, games, old } = await response.json();
+  const { open, accounts, invites, wishes, games, old } = await response.json();
   $('openText').textContent = open ? 'Offen für alle' : 'Nur mit Einladung';
   $('openSub').textContent = open ? 'Jeder, der die Adresse kennt, kann sich ein Konto anlegen und mitspielen.' : 'Neue Konten brauchen einen Einladungscode.';
   $('openButton').textContent = open ? 'Schließen' : 'Öffnen';
   $('openButton').onclick = () => act('signup', { open: !open });
   $('accountsTab').textContent = 'Konten (' + accounts.length + ')';
   $('invitesTab').textContent = 'Einladungen (' + invites.length + ')';
+  $('wishesTab').textContent = 'Ideen (' + wishes.length + ')';
+  $('ideas').replaceChildren(...(wishes.length === 0 ? [element('p', 'Noch keine Ideen da.')] : wishes.map((wish) => wishRow(wish, games))));
+  const all = wishes.map(({ name, game, text }) => '- ' + (games[game] || 'Allgemein') + ': ' + text + ' (' + name + ')').join('\\n');
+  $('copyAll').replaceChildren(...(all ? [copyButton('Alle als Liste kopieren', all, '', $('message'))] : []));
   $('accounts').replaceChildren(...accounts.map((account) => accountRow(account, games)));
   $('old').hidden = old.length === 0;
   $('oldGames').textContent = old.map((game) => games[game]).join(', ');
@@ -157,12 +175,15 @@ async function show() {
 }
 $('accountsTab').addEventListener('click', () => choose('accounts'));
 $('invitesTab').addEventListener('click', () => choose('invites'));
+$('wishesTab').addEventListener('click', () => choose('wishes'));
 $('adopt').addEventListener('submit', (event) => {
   event.preventDefault();
   act('adopt', { id: $('owner').value });
 });
 $('invite').addEventListener('click', () => act('invite', {}));
-choose(location.hash === '#einladungen' ? 'invites' : 'accounts');
+const chosen = () => Object.keys(HASHES).find((tab) => HASHES[tab] === location.hash) || 'accounts';
+choose(chosen());
+addEventListener('hashchange', () => choose(chosen()));
 show();
 // A redeemed code shows up as news, so the list is up to date without reloading.
 let latest = null;

@@ -25,13 +25,14 @@ import { PERKS, ROUTES, SkyGame, UPGRADES } from './src/sky-game.js';
 import { skyPage } from './src/sky-page.js';
 import { runCrypt } from './src/crypt-client.js';
 import { createCryptArt } from './src/crypt-art.js';
-import { CARDS, CLASSES, CryptGame, DEALS, FOREVER, QUIRKS } from './src/crypt-game.js';
+import { ABILITIES, CARDS, CLASSES, CryptGame, DEALS, FOREVER, QUIRKS } from './src/crypt-game.js';
 import { cryptPage } from './src/crypt-page.js';
 import { SnakeGame } from './src/snake-game.js';
 import { acceptWebSocket } from './src/ws.js';
 import { runClient } from './src/client.js';
 import { createNetcode } from './src/netcode.js';
 import { dashBlob, moveBlob, moveCar, moveHero, moveSnake, steerBlob } from './src/motion.js';
+import { DIFFICULTIES, DIFFICULTY_TEXTS } from './src/difficulty.js';
 import { createKit } from './src/kit.js';
 import { menuPage } from './src/menu-page.js';
 import { page } from './src/page.js';
@@ -41,6 +42,7 @@ import { racePage } from './src/race-page.js';
 import { runSnake } from './src/snake-client.js';
 import { snakePage } from './src/snake-page.js';
 import { deleteProgress, loadProgress, renameProgress, saveProgress } from './src/store.js';
+import { createStats } from './src/stats-panel.js';
 import { buildTrack } from './src/track.js';
 
 const STEP = 1 / 60;
@@ -58,13 +60,14 @@ const html = 'text/html; charset=utf-8';
 const javascript = 'text/javascript; charset=utf-8';
 const shared = `'use strict';\nconst createKit = ${createKit};\n` +
   `const createNetcode = ${createNetcode};\n`;
+const stats = `const createStats = ${createStats};\n`;
 /** Source text of shared functions, passed to the browser code as one object. */
 const motion = `const motion = { ${[steerBlob, dashBlob, moveBlob, moveSnake, moveCar, moveHero].map((f) => `${f.name}: ${f}`).join(', ')} };\n`;
 const routes = {
   '/': [html, menuPage],
   '/konto': [html, accountPage],
   '/lobby': [html, lobbyPage],
-  '/lobby.js': [javascript, `'use strict';\n(${runLobby})();\n`],
+  '/lobby.js': [javascript, `'use strict';\n(${runLobby})(${JSON.stringify(DIFFICULTY_TEXTS)});\n`],
   '/social.js': [javascript, `'use strict';\n(${runSocial})();\n`],
   '/verwaltung': [html, adminPage],
   '/rausschmiss': [html, page],
@@ -76,9 +79,9 @@ const routes = {
   '/kapelle': [html, bandPage],
   '/kapelle.js': [javascript, `${shared}(${runBand})(createKit);\n`],
   '/hoeher': [html, skyPage],
-  '/hoeher.js': [javascript, `${shared}(${runSky})(createKit, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
+  '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
-  '/keller.js': [javascript, `${shared}${motion}(${runCrypt})(createKit, createNetcode, motion, ${JSON.stringify({ CLASSES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
+  '/keller.js': [javascript, `${shared}${motion}${stats}(${runCrypt})(createKit, createStats, createNetcode, motion, ${JSON.stringify({ CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
   '/tiefer': [html, digPage],
   '/tiefer.js': [javascript, `${shared}const skillCost = ${skillCost};\n(${runDig})(createKit, ${JSON.stringify(TREE)}, skillCost);\n`],
 };
@@ -152,6 +155,7 @@ function findRoom(path) {
     flush(open);
   }
   rooms[path] = { kind, code, save, game: createGame[kind](save ? loadProgress(fileOf(save)) : null), clients: new Set(), skipped: 0, emptySince: Date.now() };
+  rooms[path].game.difficulty = social.levelOf(code, kind);
   return rooms[path];
 }
 
@@ -253,6 +257,8 @@ function handleMessage(client, text) {
       game.action(client.playerId, message.on);
     } else if (message.t === 'emote') {
       game.emote?.(client.playerId, message.n);
+    } else if (message.t === 'stats' && game.tally) {
+      client.connection.send(JSON.stringify({ t: 'stats', list: game.tally.list(game.players.values()) }), true);
     } else if (message.t === 'bots') {
       game.toggleBots();
     } else {
@@ -330,7 +336,7 @@ function welcome(client, streamId = '') {
   goInto(lobby, client.account);
   client.room.clients.add(client);
   client.connection.send(JSON.stringify({
-    t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName,
+    t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName, level: DIFFICULTIES[client.room.game.difficulty],
   }));
   client.connection.send(JSON.stringify(client.room.game.info()));
 }
@@ -544,16 +550,19 @@ function say({ id, name }, data) {
   if (!social.lobby(code) || social.currentLobby(id) !== code) {
     return 'ELSEWHERE';
   }
+  // A sound is louder than a text, so it takes more breath. The browser knows the names and ignores others.
+  const sound = typeof data.sound === 'string' && /^[a-z]{2,10}$/.test(data.sound) ? data.sound : '';
+  const price = sound ? 1.5 : 1;
   const now = Date.now();
   const { left, at } = breath.get(id) ?? { left: 6, at: now };
   const budget = Math.min(6, left + (now - at) / 1200);
-  if (budget < 1) {
+  if (budget < price) {
     return 'TOO_FAST';
   }
-  breath.set(id, { left: budget - 1, at: now });
+  breath.set(id, { left: budget - price, at: now });
   // Stays unique after a restart, too.
   lastMessage = Math.max(lastMessage + 1, now);
-  const message = { id: lastMessage, who: id, name, text, at: now };
+  const message = { id: lastMessage, who: id, name, text, sound, at: now };
   chats.set(code, [...(chats.get(code) ?? []), message].slice(-MAX_CHAT));
   for (const line of lines) {
     if (line.code === code && social.currentLobby(line.account) === code) {
@@ -596,7 +605,7 @@ function lobbyView(code, id) {
   }
   const inside = social.currentLobby(id) === code;
   return {
-    code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, inside, chat: inside ? chatFor(code, id) : [], round: rounds.get(code) ?? 0,
+    code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, level: social.levelOf(code, lobby.game), inside, chat: inside ? chatFor(code, id) : [], round: rounds.get(code) ?? 0,
     saves: LASTING.includes(lobby.game) ? social.savesOf(lobby.owner, lobby.game) : null,
     members: social.membersOf(code).map((member) => {
       const { status, kind, code: at } = whereIs(member.id);
@@ -682,6 +691,8 @@ async function handleSocial(req, res, action, account) {
     answerData = { link: linkTo('lobby', company ? current : social.ownLobby(id)) };
   } else if (action === 'say') {
     code = say(account, data);
+  } else if (action === 'wish') {
+    code = social.addWish(id, data?.text, data?.game);
   } else if (action === 'invite') {
     const own = social.invite(id, data?.id);
     code = own ? '' : 'NOBODY';
@@ -698,8 +709,13 @@ async function handleSocial(req, res, action, account) {
     if (social.lobby(String(data?.code))?.owner !== id) {
       sendAway(id, (left) => left === data?.code);
     }
-  } else if (action === 'game' || action === 'access' || action === 'kick') {
+  } else if (['game', 'access', 'kick', 'level'].includes(action)) {
     code = social.changeLobby(id, action, data);
+    const lobby = code ? null : social.lobby(String(data.code));
+    const open = lobby && rooms[`${lobby.game}~${lobby.code}`];
+    if (action === 'level' && open) {
+      open.game.difficulty = social.levelOf(lobby.code, lobby.game);
+    }
     await recheck();
   } else if (action === 'start') {
     const lobby = social.lobby(String(data?.code));

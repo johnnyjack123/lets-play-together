@@ -8,12 +8,13 @@ export const skyPage = gamePage({
   shadow: '#9c3550',
   tag: 'Ein Luftschiff aus Schrott. Ein Ziel: der Mond.',
   button: 'An Bord gehen',
-  help: 'Vier Stationen, eine gemeinsame Kasse. Wechselt oft, müde Hände arbeiten schlechter!<br>PC: Maus, 1 bis 4 = Station, Leertaste = Ofen',
+  help: 'Vier Stationen, eine gemeinsame Kasse. Wechselt oft, müde Hände arbeiten schlechter!<br>PC: Maus, 1 bis 4 = Station, Leertaste = Ofen, T = Statistik',
   css: `:root { --night: #1d1638; --card: rgba(35, 24, 66, .92); }
 #go { color: #35101a; }
 #scores, #botButton, #hint { display: none; }
 #banner { top: 24% !important; }
 #feed { top: 118px; }
+#statsButton { position: fixed; right: max(14px, env(safe-area-inset-right)); top: 124px; }
 #top { position: fixed; left: 50%; transform: translateX(-50%); top: 60px; width: min(620px, calc(100vw - 24px)); pointer-events: none; }
 #purse { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 14px; height: 40px; display: flex; align-items: center; gap: 12px; pointer-events: none; }
 #scrap { font-size: 21px; } #legText { font-size: 14px; }

@@ -406,11 +406,11 @@ export class DigGame extends Roster {
   startBlock() {
     this.block = (this.block ?? 0) + 1;
     const crowd = 1 + Math.max(0, this.players.size - 1) * 0.6;
-    this.maxHp = this.hpOf(this.layer) * crowd;
+    this.maxHp = this.hpOf(this.layer) * crowd * [0.6, 1, 1.6, 2.6][this.difficulty];
     this.bossMax = 0;
     if (this.isBoss()) {
       this.maxHp *= 3.5;
-      this.bossMax = 30 + Math.max(0, ...[...this.players.values()].map((p) => p.stats.bossTime));
+      this.bossMax = [40, 30, 26, 22][this.difficulty] + Math.max(0, ...[...this.players.values()].map((p) => p.stats.bossTime));
       this.bossLeft = this.bossMax;
     }
     this.hp = this.maxHp;
@@ -545,7 +545,7 @@ export class DigGame extends Roster {
 
   breakBlock() {
     const boss = this.isBoss();
-    const base = this.goldOf(this.layer) * (boss ? 8 : 1);
+    const base = this.goldOf(this.layer) * (boss ? 8 : 1) * [0.8, 1, 1.35, 1.9][this.difficulty];
     this.blocks++;
     const nuggets = [];
     for (const p of this.players.values()) {

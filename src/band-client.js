@@ -511,6 +511,8 @@ export function runBand(createKit) {
     $('bar').style.top = `${bottom + 2}px`;
     $('wish').style.top = low ? '8px' : `${stage - 66}px`;
     $('drop').style.top = low ? '60px' : `${stage - 142}px`;
+    // The chat would cover the notes, so it moves up to the stage unless there is space beside the grid.
+    document.documentElement.style.setProperty('--chat-bottom', innerWidth > 1500 ? '0px' : `${innerHeight - stage + 4}px`);
     $('pads').hidden = track !== 'pads';
     $('pads').style.top = `${grid.y}px`;
     $('pads').style.height = `${grid.h - 6}px`;

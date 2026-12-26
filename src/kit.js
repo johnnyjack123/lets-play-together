@@ -166,7 +166,7 @@ export function createKit(options) {
       store.set('sessionStorage', 'rs-rejoin', '');
       $('status').textContent = '';
       kit.banner('', '');
-      $('lobby').textContent = `Lobby von ${message.lobby}`;
+      $('lobby').textContent = `Lobby von ${message.lobby}, Schwierigkeit: ${message.level}`;
       if (wantsToPlay) {
         requestJoin();
       }
@@ -237,7 +237,11 @@ export function createKit(options) {
     if (prefix) {
       node.append(kit.element('span', prefix));
     }
-    node.append(dot, kit.element('span', player.name), kit.element('b', player.score));
+    const name = kit.element('span', player.name);
+    if (player.note) {
+      name.append(kit.element('small', player.note));
+    }
+    node.append(dot, name, kit.element('b', player.score));
     return node;
   }
 
