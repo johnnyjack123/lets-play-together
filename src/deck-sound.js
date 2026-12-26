@@ -572,7 +572,7 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
   function sawNotes() {
     const { root, chord, bar } = playing;
     const [first, second, third] = voicing(root, chord);
-    // Of own files only the key is known, so the third would often be wrong.
+    // If only the key of an own file is known, the third would often be wrong.
     return [first - 24, first - 12, bar < 0 ? first : second, third];
   }
 

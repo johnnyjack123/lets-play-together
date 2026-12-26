@@ -5,6 +5,7 @@ import { deckHarmony } from '../src/deck-chords.js';
 import { listenTo } from '../src/deck-ears.js';
 import { gearTools } from '../src/deck-gear.js';
 import { deckLights } from '../src/deck-lights.js';
+import { lightLooks } from '../src/deck-looks.js';
 import { drumNotes } from '../src/drum-notes.js';
 import { DeckGame } from '../src/deck-game.js';
 import { BAR, SECTION, SECTIONS, SONGS } from '../src/deck-songs.js';
@@ -135,8 +136,15 @@ test('deck: own files are checked, limited and never taken off a deck', () => {
   run(3);
   const next = game.addFile(Buffer.alloc(9));
   assert.ok(game.files.has(ids[0]) && !game.files.has(ids[1]) && game.files.has(next));
+  assert.deepEqual([game.crate[0].chords, game.crate[0].first], ['', 0.3], 'nothing heard');
   game.receive(id, { t: 'tune', id: ids[0], v: -1 });
   assert.ok(game.crate[0].beat >= 0);
+  for (const [chords, kept] of [['BGK', 'BGK'], ['b', ''], ['BZ', ''], [['B'], ''], ['B'.repeat(1201), '']]) {
+    const file = game.addFile(Buffer.alloc(3));
+    game.receive(id, { ...song, id: file, chords, first: 0.5 });
+    const own = game.crate.find((entry) => entry.id === file);
+    assert.deepEqual([own.chords, own.first], [kept, 0.5]);
+  }
 });
 
 test('deck: hostile input does no harm', () => {
@@ -217,9 +225,30 @@ test('deck: tempo, beat and key of a file are recognized', () => {
     const heard = listenTo(samples, rate);
     assert.ok(Math.abs(heard.bpm - bpm) < 0.1, `${heard.bpm} instead of ${bpm}`);
     assert.equal(heard.root, root);
+    // Every second bar has the major chord eight semitones up. The end of the piece is silent.
+    assert.match(heard.chords.slice(0, 8), /^(BQ){4}$|^(QB){4}$/, heard.chords);
     const off = (((heard.beat - first) % beat) + beat) % beat;
     assert.ok(Math.min(off, beat - off) < 0.02, `beat is off by ${off}`);
   }
+});
+
+test('deck: chords of own files follow the file, not the grid of the game', () => {
+  const { harmony } = deckHarmony({ SONGS, BAR });
+  const idle = { song: 0, on: false, start: 0, next: null, roll: null };
+  // Minor chord on the root, then major chords 5, 8 and 10 semitones above, then the same but starting with 3.
+  const own = { id: 50, bpm: 120, root: 3, beat: 0.5, first: 0.5, steps: 8 * BAR, chords: 'BKQUGKQU' };
+  const state = { lead: 0, bpm: 120, pace: 2, crate: [own], decks: [{ ...idle, song: 50, on: true, start: 16 }, idle] };
+  const chordAt = (bar) => harmony(state, 16 + bar * BAR + 3).chord;
+  assert.deepEqual([0, 1, 2, 3, 4, 8].map(chordAt), [[0, 'm'], [5, 'M'], [8, 'M'], [10, 'M'], [3, 'M'], [0, 'm']]);
+  assert.deepEqual(harmony(state, 16 + 5 * BAR).list[0], [3, 'M'], 'the display shows four bars at a time');
+  assert.equal(harmony(state, 16 + 5 * BAR).bar, 1);
+  // Two beats later the bars of the player lie across those that were heard. A whole bar later everything moves on by one.
+  own.beat = 0.9;
+  assert.deepEqual(chordAt(0), [0, 'm']);
+  own.beat = 2.5;
+  assert.deepEqual([0, 1].map(chordAt), [[5, 'M'], [8, 'M']]);
+  own.chords = '';
+  assert.deepEqual([harmony(state, 16).bar, harmony(state, 16).chord], [-1, [0, 'm']]);
 });
 
 test('deck: knobs of an Arduino in the format of deej', () => {
@@ -258,13 +287,12 @@ test('deck: Stream Deck pictures, keys and settings', () => {
   assert.equal(new Set(gear.PAGES.flat()).size, 29, 'nothing twice except the page key');
   const plain = gear.readSettings('', known);
   assert.deepEqual(plain.pots.slice(0, 4).map(({ role }) => role), ['scratch', 'filter', 'cross', 'none']);
-  for (const broken of ['{', 'null', '[]', '{"pots":3,"pages":[["nope",1]],"port":"x"}', '{"pots":[{"role":"constructor"}]}', '{"wled":{"on":1,"host":"a b; rm"}}']) {
+  for (const broken of ['{', 'null', '[]', '{"pots":3,"pages":[["nope",1]],"port":"x"}', '{"pots":[{"role":"constructor"}]}']) {
     assert.deepEqual(gear.readSettings(broken, known), plain);
   }
   const own = structuredClone(plain);
   own.pots[0] = { role: 'cross', flip: true, calm: 'calm' };
   own.pages[0][0] = 'none';
-  own.wled = { on: true, host: '192.168.1.50' };
   assert.deepEqual(gear.readSettings(JSON.stringify(own), known), own);
 });
 
@@ -517,4 +545,104 @@ test('deck: drums can be played and recorded like the other instruments', () => 
   game.receive(id, { t: 'note', n: 0, k: 7, on: true });
   assert.deepEqual(game.snapshot().e.filter(([type]) => type === 'note').map(([, , n, k, on]) => [n, k, on]), [[0, 6, 1]]);
   assert.deepEqual(new DeckGame({ loop: [[0, 9, 6, 1], [0, 1, 7, 1]] }).loop, [[0, 9, 6, 1]]);
+});
+
+test('looks: threshold moves the color, and no setting flashes too fast', () => {
+  const { PLAIN, PRESETS, clean, advance, tint, shine, limiter, autoLevel } = lightLooks();
+  for (const [name, preset] of Object.entries(PRESETS)) {
+    assert.deepEqual(clean(preset), preset, name);
+  }
+  assert.deepEqual(clean({ mode: 3, dim: 9, hue: -1, by: 1.5, bright: 'x', color: 'red', burst: 1, id: 4, name: 'x' }), {});
+  assert.deepEqual(clean(null), {});
+
+  const jump = { ...PLAIN, mode: 1, hue: 2, by: 2, limit: 0.5, speed: 0.4 };
+  const state = { phase: 0, over: false, rest: 0 };
+  const feed = (bass, seconds) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      advance(jump, state, [1, bass, 0, 0, 0], 0, 1 / 60);
+    }
+    return Math.round(state.phase * 100) / 100;
+  };
+  assert.equal(feed(0.45, 1), 0, 'below the threshold nothing happens');
+  assert.equal(feed(0.9, 1), 0.23, 'one jump, however long it lasts');
+  assert.equal(feed(0.45, 1), 0.23, 'trembling around the threshold does not count');
+  feed(0.1, 0.5);
+  assert.equal(feed(0.9, 0.1), 0.46);
+  assert.deepEqual(tint({ ...jump, color: '#ff0000' }, 1 / 3).map(Math.round), [0, 255, 0]);
+  assert.deepEqual(tint({ ...jump, color: '#0000ff' }, 0).map(Math.round), [0, 0, 255]);
+  assert.deepEqual(tint({ ...jump, hue: 0, color: '#102030' }, 0.7), [16, 32, 48]);
+
+  const level = autoLevel();
+  let least = 1;
+  let most = 0;
+  for (let i = 0; i < 600; i++) {
+    const value = level(i % 15 < 4 ? 0.7 : 0.5, 1 / 30);
+    if (i > 60) {
+      least = Math.min(least, value);
+      most = Math.max(most, value);
+    }
+  }
+  assert.ok(least < 0.1 && most > 0.9, 'uses the whole range');
+  assert.equal(level(0, 1 / 30), 0);
+
+  // The worst that anybody can set, at the highest tempo: random levels, drops, all sources and colors.
+  let flashes = 0;
+  for (let round = 0; round < 60; round++) {
+    const look = { ...PLAIN, mode: 1, bright: 1, depth: 1, dim: 1 + (round % 6), hue: round % 4, by: 1 + (round % 5), limit: 0.3, speed: 1, burst: round % 2 === 0, color: '#ffffff' };
+    const walk = { phase: 0, over: false, rest: 0 };
+    const calm = limiter();
+    const falls = [];
+    let edge = 0;
+    let rising = true;
+    for (let frame = 0; frame < 1200; frame++) {
+      const now = (frame / 60) * (152 / 15);
+      const levels = [1, ...Array.from({ length: 4 }, () => Math.random() ** 2)];
+      advance(look, walk, levels, now, 1 / 60);
+      const place = now % 64;
+      const rgb = calm(shine(look, walk.phase, levels, { now, rising: place > 40 && place < 56 ? (place - 40) / 16 : -1, gap: place > 54 && place < 56, since: place - 56, power: 1, braking: false }), (frame * 1000) / 60);
+      assert.ok(rgb.every((value) => value >= 0 && value <= 255));
+      const bright = (rgb[0] + rgb[1] + rgb[2]) / 765;
+      if (rising) {
+        edge = Math.max(edge, bright);
+        if (edge - bright >= 0.1) {
+          falls.push(frame);
+          [rising, edge] = [false, bright];
+        }
+      } else {
+        edge = Math.min(edge, bright);
+        if (bright - edge >= 0.1) {
+          [rising, edge] = [true, bright];
+        }
+      }
+    }
+    flashes += falls.length;
+    falls.forEach((frame, i) => assert.ok(!(falls[i + 3] - frame < 60), `round ${round}`));
+  }
+  assert.ok(flashes > 1000, 'the lights still do something');
+});
+
+test('deck: light desk reaches strip and lamps and survives a restart', () => {
+  const { game, run } = party();
+  const host = game.addPlayer('Chef', { host: true }).id;
+  const guest = game.addPlayer('Gast').id;
+  const lamp = game.addLamp('k', 'Handy');
+  assert.deepEqual([game.info().strip.mode, game.info().strip.dim, game.info().strip.burst], [1, 1, true], 'strips start with beat and burst');
+  game.receive(host, { t: 'lamps', id: -1, hue: 2, by: 2, limit: 0.5 });
+  game.receive(guest, { t: 'levels', v: [1, 1, 1, 1] });
+  assert.deepEqual(game.snapshot().l, [0, 0, 0, 0], 'only the host measures');
+  for (const wrong of [null, [1], [1, 2, 3, 'x'], 'abcd']) {
+    game.receive(host, { t: 'levels', v: wrong });
+  }
+  assert.deepEqual(game.snapshot().l, [0, 0, 0, 0]);
+  game.receive(host, { t: 'levels', v: [0.9, 5, -1, 0.2] });
+  assert.deepEqual(game.snapshot().l, [0.9, 1, 0, 0.2]);
+  run(0.1);
+  assert.ok(game.snapshot().h[-1] > 0 && !(lamp in game.snapshot().h), 'the bass moves the strip only');
+  game.receive(host, { t: 'lamps', id: 0, black: true });
+  assert.equal(game.info().black, true);
+  game.receive(guest, { t: 'lamps', id: 0, black: false });
+  assert.equal(game.info().black, true);
+  const again = new DeckGame(JSON.parse(JSON.stringify(game.save())));
+  assert.deepEqual([again.info().strip.hue, again.info().black], [2, false]);
+  assert.equal(new DeckGame({ light: { all: { mode: 'x' }, strip: 5 } }).info().lampAll.mode, 0);
 });

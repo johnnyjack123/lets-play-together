@@ -17,11 +17,11 @@ Ab dem zweiten Mal verbindet sich beides von selbst. Belegung, Empfindlichkeit u
 
 ## Regler
 
-Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Weitere Aufgaben: Tempo, von 84 bis 152 BPM. Eine neue Platte oder der Tempo-Knopf ändert das Tempo trotzdem, bis wieder am Poti gedreht wird. **Echo** regelt, wie viel Echo auf allem liegt. **Säge** blendet einen Sägezahn-Synth ein, der die Akkorde der laufenden Platte im Takt mitspielt und immer heller klingt, je weiter man aufdreht. Ganz zugedreht sind beide aus, ebenso wenn der Arduino abgesteckt wird. Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
+Voreingestellt sind Regler 1 = Scratch, 2 = Filter, 3 = Überblenden A ↔ B. Scratch und Filter wirken auf das Deck, das gerade läuft; ein festes Deck lässt sich auswählen. Weitere Aufgaben: Tempo, von 84 bis 152 BPM. Eine neue Platte oder der Tempo-Knopf ändert das Tempo trotzdem, bis wieder am Poti gedreht wird. **Echo** regelt, wie viel Echo auf allem liegt. **Säge** blendet einen Sägezahn-Synth ein, der die Akkorde der laufenden Platte im Takt mitspielt, auch bei eigenen Songs, und immer heller klingt, je weiter man aufdreht. Ganz zugedreht sind beide aus, ebenso wenn der Arduino abgesteckt wird. **Helligkeit vom Licht** dimmt alle Lampen ([Lichtshow](lichtshow.md)). Der Filter ist in der Mitte aus. Ein Regler wirkt erst, wenn er gedreht wird, beim Einstecken springt also nichts.
 
 ## Streamdeck
 
-Unterstützt sind die Modelle mit 15 Tasten (V2 und MK.2). Seite 1 hat Start, Platte, Sprung und Loop für beide Decks sowie Echo, DROP, Scratch, Horn, Bremse und Hey. Seite 2 hat die Spuren beider Decks, Laser, Aufnahme, Löschen, Instrument und Tempo. DROP, Loop, Echo und Scratch wirken, solange die Taste gedrückt ist. Jede Taste lässt sich im Menü anders belegen.
+Unterstützt sind die Modelle mit 15 Tasten (V2 und MK.2). Seite 1 hat Start, Platte, Sprung und Loop für beide Decks sowie Echo, DROP, Scratch, Horn, Bremse und Hey. Seite 2 hat die Spuren beider Decks, Laser, Aufnahme, Löschen, Instrument und Tempo. DROP, Loop, Echo und Scratch wirken, solange die Taste gedrückt ist. Jede Taste lässt sich im Menü anders belegen. Zur Wahl stehen auch Lichtpult, Blackout, die Vorlagen fürs Licht und die Länge der Akkorde.
 
 Andere Modelle: In der Elgato-Software die Aktion „Hotkey“ nehmen und die Tasten unten eintragen. Dafür muss das Browserfenster im Vordergrund sein.
 

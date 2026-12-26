@@ -1,11 +1,12 @@
 /**
- * Finds tempo, first beat and key of a piece of music, so that own files can be mixed with everything else.
+ * Finds tempo, first beat, key and chords of a piece of music, so that own files can be mixed with everything else.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
  * @param {Float32Array} samples - One channel of the music.
  * @param {number} rate - Samples per second.
- * @returns {{bpm: number, beat: number, root: number}} Beats per minute, time of the first beat of a bar in seconds, and the
- *   root of the minor key (or of the relative minor key) in semitones above A.
+ * @returns {{bpm: number, beat: number, root: number, chords: string}} Beats per minute, time of the first beat of a bar in seconds, the
+ *   root of the minor key (or of the relative minor key) in semitones above A, and one letter per bar for its chord: `A` is
+ *   the major chord on the root, `B` the minor chord, `C` and `D` are those a semitone higher, and so on.
  */
 export function listenTo(samples, rate) {
   const FRAMES = 200;
@@ -101,7 +102,7 @@ export function listenTo(samples, rate) {
   const apart = Math.abs(((drum - loudest + BINS * 1.5) % BINS) - BINS / 2);
   const phase = (((apart > BINS / 4 ? drum : loudest) + 0.5) / BINS) * length;
 
-  // The first beat of a bar is usually where the bass changes most.
+  // How much the bass changes on each of the four beats.
   const change = [0, 0, 0, 0];
   let before = 0;
   for (let n = 0; (phase + (n + 1) * length) * perSecond < count; n++) {
@@ -114,7 +115,6 @@ export function listenTo(samples, rate) {
     change[n % 4] += Math.abs(sum - before);
     before = sum;
   }
-  const beat = phase + change.indexOf(Math.max(...change)) * length;
 
   // Key: how strong the twelve notes are, compared with the usual pattern of minor and major keys.
   const thin = Math.max(1, Math.floor(rate / 5500));
@@ -122,8 +122,8 @@ export function listenTo(samples, rate) {
   const notes = new Array(12).fill(0);
   const windows = Math.min(48, Math.floor(samples.length / thin / size));
   const reduced = new Float32Array(size);
-  for (let w = 0; w < windows; w++) {
-    const start = Math.floor(((w + 0.5) / windows) * (samples.length - size * thin));
+  /** Strength of 60 notes from 55 hertz up, for a short piece from the given sample on. */
+  const spectrum = (start) => {
     for (let i = 0; i < size; i++) {
       let sum = 0;
       for (let k = 0; k < thin; k++) {
@@ -143,6 +143,10 @@ export function listenTo(samples, rate) {
       }
       strengths.push(Math.sqrt(Math.max(0, a * a + b * b - turn * a * b)));
     }
+    return strengths;
+  };
+  for (let w = 0; w < windows; w++) {
+    const strengths = spectrum(Math.floor(((w + 0.5) / windows) * (samples.length - size * thin)));
     const strongest = Math.max(1e-6, ...strengths);
     strengths.forEach((value, note) => {
       notes[note % 12] += value / strongest;
@@ -168,5 +172,67 @@ export function listenTo(samples, rate) {
       }
     }
   }
-  return { bpm: Math.round(bpm * 1000) / 1000, beat: Math.round(beat * 1000) / 1000, root: key.root };
+
+  // Chords: which major or minor triad fits each bar best. Common chords of the key and staying on a chord get a bonus.
+  const COMMON = { 0: [0.02, 0.1], 3: [0.1, 0], 5: [0.02, 0.09], 7: [0.07, 0.08], 8: [0.1, 0], 10: [0.1, 0] };
+  const beats = Math.min(4803, Math.max(0, Math.floor((samples.length / rate - phase) / length)));
+  const heard = Array.from({ length: beats }, (_, n) => {
+    const tones = new Array(12).fill(0);
+    const deep = new Array(12).fill(0);
+    const from = Math.floor((phase + (n + 0.05) * length) * rate);
+    if (from + size * thin < samples.length) {
+      spectrum(from).forEach((value, note, strengths) => {
+        // Only notes that stand out from their neighbours count, because drums fill everything evenly.
+        const above = Math.max(0, value - 0.5 * ((strengths[note - 1] ?? 0) + (strengths[note + 1] ?? 0)));
+        if (note >= 12) {
+          tones[note % 12] += Math.sqrt(above);
+        }
+        if (note < 24) {
+          deep[note % 12] += above;
+        }
+      });
+    }
+    return { tones, deep };
+  });
+
+  /** Best chords if the bars start with the given beat, and how well they fit. */
+  function harmonize(first) {
+    const paths = [];
+    let scores = new Array(24).fill(0);
+    for (let n = first; n + 4 <= beats; n += 4) {
+      const [tones, deep] = ['tones', 'deep'].map((kind) => heard[n][kind].map((_, note) => heard[n][kind][note] + heard[n + 1][kind][note] + heard[n + 2][kind][note] + 0.5 * heard[n + 3][kind][note]));
+      const whole = (Math.hypot(...tones) || 1) * Math.sqrt(3);
+      const most = Math.max(1e-6, ...deep);
+      const stay = scores.indexOf(Math.max(...scores));
+      const path = [];
+      scores = scores.map((score, chord) => {
+        const minor = chord & 1;
+        const base = key.root + (chord >> 1);
+        const fits = (tones[base % 12] + tones[(base + (minor ? 3 : 4)) % 12] + tones[(base + 7) % 12]) / whole;
+        const value = fits + 0.22 * (deep[base % 12] / most) + (COMMON[chord >> 1]?.[minor] ?? -0.05);
+        const same = score + 0.04 >= scores[stay];
+        path.push(same ? chord : stay);
+        return value + (same ? score + 0.04 : scores[stay]);
+      });
+      paths.push(path);
+    }
+    let chord = scores.indexOf(Math.max(...scores));
+    const score = scores[chord] / Math.max(1, paths.length);
+    let chords = '';
+    for (const path of paths.reverse()) {
+      chords = String.fromCharCode(65 + chord) + chords;
+      chord = path[chord];
+    }
+    return { chords, score };
+  }
+
+  // The first beat of a bar is usually where the bass changes most and where the chords fit best.
+  const strongest = Math.max(1e-6, ...change);
+  const bars = change.map((value, first) => {
+    const { chords, score } = harmonize(first);
+    return { first, chords, score: score + 0.08 * (value / strongest) };
+  });
+  const { first, chords } = bars.reduce((x, y) => (y.score > x.score ? y : x));
+  const beat = phase + first * length;
+  return { bpm: Math.round(bpm * 1000) / 1000, beat: Math.round(beat * 1000) / 1000, root: key.root, chords };
 }
