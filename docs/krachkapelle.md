@@ -1,10 +1,10 @@
 # KRACHKAPELLE: Spezifikation
 
-Stand: Version 2.0.0. Dieses Dokument beschreibt, was der Code heute tut. Ideen und bekannte Lücken stehen getrennt am Ende.
+Stand: Version 2.4.0. Dieses Dokument beschreibt, was der Code heute tut. Die Bedienung ist im [Menüplan](krachkapelle-menue.md) begründet. Ideen und bekannte Lücken stehen getrennt am Ende.
 
 ## 1. Worum es geht
 
-Alle Spieler sind zusammen eine Band. Sie bauen an **einem gemeinsamen Loop aus einem Takt mit 16 Schritten**, spielen live Geräusche dazu und erfüllen Wünsche des Publikums. Erfüllte Wünsche bringen Fans, Fans bringen größere Bühnen. Es gibt kein Ende, keine Bots und keine Wertung einzelner Spieler.
+Alle Spieler sind zusammen eine Band. Sie bauen an gemeinsamen **Teilen: je ein Takt mit 16 Schritten und eine Akkordfolge**, reihen sie zu einem Song, spielen live Geräusche dazu und erfüllen Wünsche des Publikums. Erfüllte Wünsche bringen Fans, Fans bringen größere Bühnen. Es gibt kein Ende, keine Bots und keine Wertung einzelner Spieler.
 
 Leitlinien, an denen sich Änderungen messen sollten:
 
@@ -18,8 +18,11 @@ Leitlinien, an denen sich Änderungen messen sollten:
 | Datei | Inhalt |
 |---|---|
 | `src/band-game.js` | Klasse `BandGame`: Spiellogik auf dem Server, ohne Netz und ohne Ton |
-| `src/band-client.js` | Funktion `runBand(createKit)`: Synthesizer, Raster, Soundboard, Bühne |
+| `src/band-tools.js` | Funktion `bandTools()`: Stile, Akkorde, Zufall, Kurven und die Frage, was an welchem Schritt spielt. Server und Browser benutzen dieselbe Datei |
+| `src/band-sound.js` | Funktion `createBand(audio, out, tools)`: Synthesizer, live und für die WAV-Datei |
+| `src/band-client.js` | Funktion `runBand(createKit, createBand, tools)`: Menüs, Raster, Soundboard, Bühne |
 | `src/band-page.js` | HTML und CSS der Seite, baut auf `gamePage` aus `src/shell.js` auf |
+| `src/band-changes.js` | Changelog, Seite `/kapelle/neues`. **Jede neue Version bekommt oben einen Eintrag** |
 | `src/roster.js` | Basisklasse `Roster`: Spieler, Farben, Namen, Punkte |
 | `src/kit.js` | `createKit`: Verbindung, Beitritt, Banner, Feed, Audio-Grundlage |
 | `test/band.test.js` | Test der Serverlogik |
@@ -27,7 +30,7 @@ Leitlinien, an denen sich Änderungen messen sollten:
 
 ### Regeln, die man leicht verletzt
 
-- **`runBand` wird als Quelltext an den Browser geschickt** (`Function.toString()`). Die Funktion darf nichts von außerhalb benutzen, auch keine Konstanten aus dem Modul. Gemeinsame Daten kommen als Parameter hinein, siehe `routes` in `server.js`.
+- **`runBand`, `createBand` und `bandTools` werden als Quelltext an den Browser geschickt** (`Function.toString()`). Diese Funktionen dürfen nichts von außerhalb benutzen, auch keine Konstanten aus dem Modul. Gemeinsame Daten kommen als Parameter hinein, siehe `routes` in `server.js`.
 - Die einzige Abhängigkeit des Projekts ist `better-auth`. Kein Build-Schritt, keine Audiodateien: Alle Klänge werden mit der Web Audio API erzeugt.
 - Codestil: Kommentare und JSDoc auf Englisch, JSDoc mit Typen für jeden Export und jedes öffentliche Klassenmitglied, immer geschweifte Klammern. Texte im Spiel sind deutsch.
 - Der Server vertraut keiner Nachricht. Jedes Feld wird geprüft, Ungültiges wird stumm ignoriert.
@@ -44,30 +47,37 @@ Leitlinien, an denen sich Änderungen messen sollten:
 
 | Feld | Bedeutung |
 |---|---|
-| `tracks` | Objekt mit `beat`, `bass`, `keys`, `lead`, `zoo`. Jede Spur ist ein Array mit 16 Bitmasken von 0 bis 255. Bit `r` = Zeile `r`, Zeile 0 ist unten |
-| `muted` | `Set` der stummen Spuren, gilt für alle |
-| `style` | Index des Stils, 0 bis 4 |
-| `origin` | `{at, step}`: Bezugspunkt der gemeinsamen Uhr |
+| `parts` | 1 bis 8 Teile `{id, prog, bars, tracks}`. `id` ist ein Buchstabe A bis H. `prog` sind 1 bis 8 Akkorde `{d, q}`: Halbtöne über der Tonart und Index in `QUALITIES`. `bars` sind Takte je Akkord, 1 oder 2 |
+| `tracks` in einem Teil | Objekt mit `beat`, `bass`, `keys`, `lead`, `zoo`. Jede Spur ist ein Array mit 16 Bitmasken von 0 bis 255. Bit `r` = Zeile `r`, Zeile 0 ist unten |
+| `active` | Buchstabe des Teils, an dem alle arbeiten. `current` ist der Teil, `tracks` dessen Spuren |
+| `order` | Der Song als Liste von Buchstaben, höchstens 16 |
+| `now`, `before` | Was ab welchem Schritt spielt und was davor: `{at, song, part}`. Neues beginnt immer am Taktanfang |
+| `key`, `mode` | Tonart 0 bis 11 ab C, 0 = Dur, 1 = Moll. Gilt für alle Teile |
+| `sound`, `style`, `own` | Klang mit allen Reglern, Index des Stils (eigene folgen auf die fünf eingebauten, -1 = gewürfelt), eigene Stile |
+| `muted`, `solo`, `safe` | `Set` der stummen, der allein spielenden und der vor 🎲 Alles geschützten Spuren |
+| `volume`, `speed` | Je Spur: Lautstärke 0 bis 1 (0,8 ist normal) und Tempo 0,5 / 1 / 2 |
 | `fans` | Zahl der Fans, nie negativ |
 | `hype` | 0 bis 1, füllt den DROP |
 | `drop` | `null` oder `{start}`: Schritt, an dem der Drop beginnt |
 | `dropVotes`, `dropVoteAt` | Wer für den Drop gestimmt hat und seit wann |
 | `wish`, `wishPause`, `lastWish` | Aktueller Wunsch, Pause bis zum nächsten in Sekunden, letzter Wunsch |
 | `events` | Ereignisse für die nächste Übertragung |
-| `fresh` | Raster hat sich geändert und muss mit |
+| `fresh`, `whole` | Noten haben sich geändert und müssen mit; `whole` = alle Teile statt nur des offenen |
 | `dirty` | `info()` hat sich geändert |
 | `changed` | Es gibt etwas zu speichern |
 
-Je Spieler zusätzlich zu `Roster`: `hornAt` (letzte Tröte), `placed` (gesetzte Töne seit dem letzten Wunsch), `padBudget` (Guthaben fürs Soundboard), `track` (gewählter Reiter), `doing` (letzte Aktion).
+Je Spieler zusätzlich zu `Roster`: `hornAt` (letzte Tröte), `placed` (gesetzte Töne seit dem letzten Wunsch), `padBudget` (Guthaben fürs Soundboard), `track` (offene Seite), `doing` (letzte Aktion), `undo` (höchstens 30 eigene Änderungen).
 
-**Gespeichert werden nur** `tracks`, `fans` und `style`. Stummschaltung, Hype, Wunsch und Drop beginnen nach einem Neustart neu. Der Konstruktor muss mit kaputten Daten zurechtkommen. Ein neuer Spielstand startet mit einem einfachen Beat, 0 Fans und Stil 0.
+**Rückgängig:** `remember` legt einen Eintrag an oder hängt sich an den letzten, wenn dieselbe Sache innerhalb von 1,5 Sekunden weiter geändert wird. Bei Noten merkt sich `write` die geänderten Bits. `undo` dreht nur diese zurück, Töne der anderen bleiben stehen. Alles andere stellt die Funktion `back` wieder her.
+
+**Gespeichert werden** Teile, Song, Tonart, Klang, eigene Stile, Lautstärken, Spurtempo, Schutz und Fans. Stummschaltung, Solo, Hype, Wunsch und Drop beginnen nach einem Neustart neu. Der Konstruktor muss mit kaputten Daten zurechtkommen. Spielstände von vor 2.4.0 (nur `tracks`, `fans`, `style`) werden zu Teil A mit den Akkorden, die der Stil damals hatte. Ein neuer Spielstand startet mit einem einfachen Beat, 0 Fans und Stil 0.
 
 ## 5. Uhr und Takt
 
 Der Server schickt keinen Ton und keine Taktschläge, sondern nur die Uhr. Jeder Browser berechnet daraus die Position und erzeugt den Klang selbst.
 
 ```
-Position in Schritten = origin.step + (Serverzeit - origin.at) / 60000 * bpm * 4
+Position in Schritten = origin.step + (Serverzeit - origin.at) / 60000 * sound.bpm * 4
 Schrittlänge in ms    = 15000 / bpm
 ```
 
@@ -84,24 +94,20 @@ Im Raster steht die Zeit nach rechts, die Tonhöhe nach oben.
 | Spur | Zeilen 0 bis 7 (unten nach oben) |
 |---|---|
 | `beat` | Bumm, Tschak, Klatsch, Hi-Hat, Offen, Tom, Glocke, Rassel |
-| `bass` | Töne des aktuellen Akkords ab 55 Hz |
-| `keys` | Töne des aktuellen Akkords ab 220 Hz, mit Echo |
-| `lead` | Moll-Pentatonik ab 440 Hz: Halbtöne 0, 3, 5, 7, 10, 12, 15, 17, mit Echo |
+| `bass` | Töne des aktuellen Akkords, Grundton zwischen E1 und Eb2 (`rootHz`) |
+| `keys` | Töne des aktuellen Akkords, zwei Oktaven höher, mit Echo und Hall |
+| `lead` | Pentatonik der Tonart, passend zu Dur oder Moll, drei Oktaven über dem Bass, mit Echo und Hall |
 | `zoo` | Katze, Hund, Kuh, Ente, Rülpser, Kuckuck, Frosch, Pups |
 
-`bass` und `keys` folgen einer Akkordfolge über vier Takte: Zeile `r` spielt den Ton `r % 3` des Dreiklangs, `floor(r / 3)` Oktaven höher. Deshalb klingt ein Takt über vier Takte verschieden.
+`bass` und `keys` folgen der Akkordfolge des Teils: Zeile `r` spielt den Ton `r % n` des Akkords, `floor(r / n)` Oktaven höher. `n` ist 3, bei Akkorden mit 7 sind es 4.
 
-### Stile
+### Stile und Klang
 
-Tempo in `TEMPOS` (Server), Klang in `STYLES` (Client). **Beide Listen müssen gleich lang sein und dieselbe Reihenfolge haben.**
+Alles steht in `STYLES` in `band-tools.js`: Tempo, Swing, Beat-Klang (weich, normal, Chip), Wellen für Bass, Tasten und Melodie, Filter, Echo, Hall und die Regeln für 🎲 Neu beim Beat (`hat`, `clap`, `open`, `tom`, `kick`). Grenzen der Regler stehen in `RANGES`. Die Lautstärke je Welle steht in `LEVELS` in `band-sound.js`, sie ist nach Messung ausgeglichen.
 
-| Index | Name | BPM | Swing | Wellen: Bass, Tasten, Melodie | Filter Bass |
-|---|---|---|---|---|---|
-| 0 | Lo-Fi | 88 | 0,16 | triangle, sine, triangle | 700 Hz |
-| 1 | Disco | 118 | 0,04 | sawtooth, sawtooth, square | 1100 Hz |
-| 2 | Techno | 134 | 0 | sawtooth, square, sawtooth | 600 Hz |
-| 3 | 8-Bit | 150 | 0 | square, square, square | 3000 Hz |
-| 4 | Dschungel | 102 | 0,1 | sine, triangle, sine | 900 Hz |
+### Kurven
+
+`fromCurve` macht aus Einstellungen ein Muster: Die Welle bestimmt die Höhe, ein euklidischer Rhythmus die Schritte, die Hüllkurve wahlweise Ausschlag oder Dichte. Die Einstellungen gehören dem Spieler und werden nicht übertragen, nur das fertige Muster (`fill`).
 
 ### Soundboard
 
@@ -113,7 +119,7 @@ Zwölf Geräusche, Reihenfolge fest: Tröte, Applaus, Bumm, Sirene, Laser, Scrat
 
 ### Zufall (Würfel)
 
-`invent(track)` erzeugt eine Spur mit musikalischen Regeln. Beim Beat: Bumm sicher auf 1 und 9, Tschak oder Klatsch auf 5 und 13, viele Hi-Hats. Sonst: ein Motif von 8 Schritten, das wiederholt und beim zweiten Mal leicht ausgedünnt wird. `keys` bekommt Dreiklänge.
+`invent(track, sound, random)` erzeugt eine Spur mit musikalischen Regeln. Beim Beat gelten die Regeln des Klangs. Sonst: ein Motiv von 8 Schritten, das wiederholt und beim zweiten Mal leicht ausgedünnt wird. Der Bass bleibt nah am Grundton, `keys` bekommt Dreiklänge. `more`, `fewer`, `vary` und `shift` ändern ein vorhandenes Muster, `randomChords` wählt Akkorde, die gut aufeinander folgen.
 
 ## 7. Wünsche
 
@@ -126,12 +132,14 @@ Es ist immer höchstens ein Wunsch offen. Nach Beitritt dauert es 6 Sekunden bis
 - **Erfüllt:** 12 bis 20 % des Abstands zur nächsten Bühne als Fans (schneller = mehr), mindestens 1, dazu 0,28 Hype.
 - **Abgelaufen:** 3 % der Fans gehen, aber nie unter die Schwelle der aktuellen Bühne.
 
-Die Liste mit derzeit 22 Wünschen steht in `WISHES`. Ein Eintrag hat `text`, `check(game, wish)` und wahlweise `live`. Hilfsfunktionen für Bedingungen: `live(track)`, `has(track, step, row)`, `count(track, row)`, `notes(track)`, `total()`, `climbs(1 oder -1)`.
+- **Im Song-Modus** pausieren die Wünsche. Das Publikum hört zu, und ein Song aus mindestens zwei verschiedenen Teilen steigert langsam den Hype.
+
+Die Liste mit derzeit 31 Wünschen steht in `WISHES`. Ein Eintrag hat `text`, `check(game, wish)` und wahlweise `live`. Geprüft wird, was gerade zu hören ist (`heard()`). Hilfsfunktionen für Bedingungen: `live(track)`, `has(track, step, row)`, `count(track, row)`, `notes(track)`, `total()`, `climbs(1 oder -1)`.
 
 ## 8. Hype, Drop und Bühnen
 
 - Hype steigt durch Wünsche und Geräusche und fällt um 0,002 pro Sekunde, solange er nicht voll ist.
-- Bei vollem Hype erscheint DROP!. **Alle** müssen innerhalb von 6 Sekunden drücken, sonst verfallen die Stimmen.
+- Bei vollem Hype erscheint DROP!. **Mehr als die Hälfte** muss innerhalb von 6 Sekunden drücken, sonst verfallen die Stimmen.
 - Der Drop beginnt am nächsten Taktanfang: 1 Takt Spannung (`rise`: nur Rauschen, Sirene und Trommelwirbel), dann 4 Takte Eskalation (`bang`: zusätzliche Bass-Drum, Bass und Hi-Hat, Lichtshow).
 - Belohnung: 35 % des Abstands zur nächsten Bühne. Hype fällt auf 0,15.
 
@@ -158,55 +166,69 @@ JSON über WebSocket. Ersatzweise Server-Sent Events und POST, das erledigt `kit
 |---|---|---|
 | `join` | `name` | Beitritt (allgemein, in `server.js`) |
 | `i` | `x`, `y`, `n` | Nur für den Uhrabgleich, `x` und `y` sind 0 |
-| `cell` | `track`, `s` 0–15, `r` 0–7, `on` | Ton setzen (`on === true`) oder löschen |
-| `track` | `track`, auch `pads` | Reiter gewählt, nur für die Anzeige auf der Bühne |
-| `mute` | `track` | Spur für alle stumm oder laut |
-| `clear` | `track` | Spur leeren |
-| `dice` | `track` | Spur neu würfeln |
-| `style` | | Nächster Stil |
+| `cell` | `part`, `track`, `s` 0–15, `r` 0–7, `on` | Ton setzen (`on === true`) oder löschen |
+| `fill` | `part`, `track`, `steps` (16 Masken), `how` | Ganzes Muster ersetzen. `how`: `curve`, `vary`, `more`, `fewer`, `shift`, `draw` |
+| `clear`, `dice` | `track` | Spur leeren oder neu würfeln |
+| `all` | | Alle ungeschützten Spuren und die Akkorde des Teils würfeln |
+| `undo` | | Letzte eigene Änderung zurücknehmen |
+| `mute`, `solo`, `safe` | `track` | Umschalten. `solo` ohne `track` beendet alle Solos |
+| `volume`, `speed` | `track`, `v` | Lautstärke, Spurtempo |
+| `chords` | `part`, `prog`, `bars` | Akkordfolge ersetzen |
+| `key`, `mode` | `v` | Tonart, Dur/Moll (übersetzt die Akkorde aller Teile) |
+| `style` | `n` | Stil wählen, ohne `n` der nächste |
+| `restyle` | | Klang würfeln |
+| `sound` | `key`, `v` | Ein Regler oder eine Klangfarbe |
+| `kick` | `s` | Schritt in der Beat-Regel „Bumm“ umschalten |
+| `keep`, `forget` | `name` / `n` | Eigenen Stil speichern oder löschen |
+| `part` | `id` | Teil für alle öffnen |
+| `copy`, `remove` | – / `id` | Teil kopieren und öffnen, Teil löschen |
+| `order` | `add` (Buchstabe) oder `cut` (Stelle) | Song verlängern oder kürzen |
+| `song` | `on` | Ganzen Song oder nur den offenen Teil spielen |
+| `track` | `track`, auch `chords`, `sound`, `mix`, `song`, `pads` | Offene Seite, nur für die Anzeige auf der Bühne |
 | `pad` | `n` 0–11 | Geräusch |
 | `drop` | | Stimme für den Drop, nur bei vollem Hype |
 
-`cell` sendet bewusst den Zielzustand und kein Umschalten. So heben sich gleichzeitige Eingaben zweier Spieler nicht gegenseitig auf.
+`cell` sendet bewusst den Zielzustand und kein Umschalten. So heben sich gleichzeitige Eingaben zweier Spieler nicht gegenseitig auf. `cell`, `fill` und `chords` nennen den Teil: Hat inzwischen jemand einen anderen geöffnet, verfällt die Eingabe, statt im falschen Teil zu landen.
 
 ### Server an Browser
 
 | Nachricht | Wann | Inhalt |
 |---|---|---|
-| `info` | bei Beitritt und wenn `dirty` | `style`, `bpm`, `origin`, `muted`, `drop`, `votes`, `players` mit `id`, `name`, `color`, `track` |
-| `song` | für neue oder abgehängte Clients | `tracks` komplett (aus `sync()`) |
-| `s` | etwa 30-mal pro Sekunde | `at` Serverzeit, `hype`, `fans`, `venue`, `from`, `next`, `wish` `[Text, Restzeit, Gesamtzeit, Haltefortschritt]` oder `null`, `busy` Spieler mit Aktion in den letzten 350 ms, `e` Ereignisse, `tracks` nur nach Änderungen, `ack` |
+| `info` | bei Beitritt und wenn `dirty` | Alles aus Abschnitt 4 außer den Noten, dazu `votes` und `players` mit `id`, `name`, `color`, `track`, `undo` (was ↶ zurücknähme) |
+| `song` | für neue oder abgehängte Clients | `patterns`: Noten aller Teile nach Buchstabe (aus `sync()`) |
+| `s` | etwa 30-mal pro Sekunde | `at` Serverzeit, `hype`, `fans`, `venue`, `from`, `next`, `wish` `[Text, Restzeit, Gesamtzeit, Haltefortschritt]` oder `null`, `busy` Spieler mit Aktion in den letzten 350 ms, `e` Ereignisse, `patterns` nur nach Änderungen (alle Teile, wenn `whole`), `ack` |
 
-Ereignisse in `e`: `['pad', Spieler, n]`, `['dice', Spieler, Spur]`, `['style', Spieler]`, `['wish', neueFans]`, `['boo', verloreneFans]`, `['venue', Bühne]`, `['drop']`.
+Ereignisse in `e`: `['pad', Spieler, n]`, `['did', Spieler, Text]` (für den Verlauf), `['wish', neueFans]`, `['boo', verloreneFans]`, `['venue', Bühne]`, `['drop']`.
 
-Eingaben im Raster zeigt der Client sofort an und hält sie 500 ms lang gegen ältere Serverstände (`pending`).
+Eingaben im Raster zeigt der Client sofort an und hält sie 500 ms lang gegen ältere Serverstände (`pending` für einzelne Töne, `filled` für ganze Muster).
 
 ## 10. Oberfläche
 
-Von oben nach unten:
+Aufbau, Seiten, Wörter und Zustände stehen im [Menüplan](krachkapelle-menue.md). Technisch wichtig:
 
-1. **Bühne** (Canvas): Musiker mit Sonnenbrille und Instrument, Scheinwerfer, Publikum, Hype-Balken an der Unterkante. Das Publikum wächst mit Bühne und Hype. Oben links Fans, Bühne und Fortschritt.
-2. **Wunschkarte** mit Balken: rosa = Restzeit, grün = Haltefortschritt. Darüber bei vollem Hype der DROP-Knopf.
-3. **Raster** (Canvas) oder **Soundboard** (Knöpfe).
-4. **Leiste:** Teil 1/2, Zufall, Stumm, Leeren, Stil.
-5. **Reiter:** Beat, Bass, Tasten, Melodie, Zoo, Board.
-
-- Unter 700 px Breite zeigt das Raster 8 Schritte, umschaltbar mit „Teil 1/2“. Ab 700 px alle 16.
-- Unter 520 px Höhe (Handy quer) schrumpft die Bühne auf 62 px.
-- Tippen setzt oder löscht, Ziehen malt weiter mit demselben Zustand. Mehrere Finger gehen.
-- Tasten 1 bis 9 und 0 spielen die ersten zehn Geräusche.
+- **Bühne und Raster** sind ein Canvas (`#stage`). Das Raster liegt unter dem leeren Feld `#pad`, `layout()` übernimmt dessen Maße.
+- **Alles andere** sind normale Elemente in `#desk`, angeordnet mit CSS Grid. Drei Anordnungen: Hochformat, ab 1100 px Breite mit festem Mischer, unter 520 px Höhe mit Navigation links.
+- **Menüs** entstehen einmal beim Laden aus `button`, `choice` und `fader`. Jedes Element meldet mit `refresh` eine Funktion an, die es an den Serverstand angleicht. `render()` ruft alle auf.
+- Regler senden höchstens etwa 14-mal pro Sekunde (`soon`), der letzte Wert kommt immer an.
+- Ist das Raster schmaler als 560 px, zeigt es 8 Schritte, umschaltbar mit „1–8 / 9–16“. Bei offener Kurve immer 16.
+- Tippen setzt oder löscht, Ziehen malt weiter mit demselben Zustand. Mehrere Finger gehen. Die rechte Maustaste löscht 3 × 3 Felder.
+- Tasten: A S D F G Instrumente, H J K L Seiten, N neu, B variieren, + und −, X Kurve, M stumm, ← →, Entf leeren, Z rückgängig, 1 bis 0 Geräusche. C und V gehören dem Chat. Neue Tasten in `SHORTCUTS` eintragen und auf dem Knopf zeigen.
 - Bei „Bewegung reduzieren“ (`kit.calm`) entfällt das Farbflackern im Drop.
-- 🔇 schaltet nur das eigene Gerät stumm. 💬 (Taste C) öffnet den Chat der Lobby, er gehört nicht zum Spiel (`src/social-client.js`). Taste V öffnet dort die Sounds. Solange er offen ist, gehen die Zahlentasten an den Chat. Die letzten Zeilen stehen unten links; damit sie das Raster nicht verdecken, setzt `band-client.js` die CSS-Variable `--chat-bottom`. Empfohlen: PC an die Boxen, Handys stumm.
+- 🔇 schaltet nur das eigene Gerät stumm. Empfohlen: PC an die Boxen, Handys stumm.
+- 💬 (Taste C) öffnet den Chat der Lobby, er gehört nicht zum Spiel (`src/social-client.js`). Solange er offen ist, gehen die Zahlentasten an den Chat. Damit die letzten Zeilen das Raster nicht verdecken, setzt `band-client.js` die CSS-Variable `--chat-bottom`.
 
 ## 11. Häufige Erweiterungen
 
 | Ziel | Was zu ändern ist |
 |---|---|
 | Neuer Wunsch | Eintrag in `WISHES`. Er muss auch allein und auf dem Handy in der Zeit lösbar sein |
-| Neuer Stil | `TEMPOS` im Server und `STYLES` im Client, gleicher Index |
+| Neuer Stil | Eintrag am Ende von `STYLES` in `band-tools.js`. Achtung: Eigene Stile zählen ab der Länge dieser Liste, alte Spielstände müssen dann umgerechnet werden |
+| Neuer Regler | `RANGES` und alle Einträge in `STYLES`, Wirkung in `band-sound.js`, `soundFader` auf der Seite Klang |
+| Neue Akkordart | Am Ende von `QUALITIES` |
+| Neuer Knopf | Erst den Menüplan prüfen, dann `HANDLERS` im Server und die Seite im Client |
 | Neues Geräusch | `PADS` (Anzahl) im Server, `PADS` und `LIVE` im Client. Am Ende anfügen, Tröte und Applaus haben feste Nummern |
 | Neue Bühne | `VENUES` in beiden Dateien, dazu die Größe des Publikums in `drawStage` prüfen |
-| Neue Spur | `TRACKS` in beiden Dateien, Klang in `playStep`, Dichte in `invent`, Raster von `#tabs` in `band-page.js` |
+| Neue Spur | `TRACKS` in `band-tools.js` und im Client, Klang in `band-sound.js`, Dichte in `invent`, Name in `LABELS`, Zahl der Reihen im Mischer in `band-page.js` |
 | Neue Nachricht | `receive` mit vollständiger Prüfung, passender Test mit feindlichen Eingaben |
 
 Alte Spielstände müssen weiter laden: Neue Felder brauchen im Konstruktor einen Standardwert.
@@ -222,17 +244,16 @@ npm test                        # alles
 
 Zum Ausprobieren anmelden, in der Lobby KRACHKAPELLE wählen und starten. Für Versuche einen eigenen Datenordner nehmen, zum Beispiel mit der Umgebungsvariable `SAVE_DIR`, damit echte Spielstände unberührt bleiben.
 
-Der vorhandene Test deckt ab: Töne setzen, ungültige Eingaben, Würfeln, Tempowechsel ohne Sprung, Wunsch, Drop mit allen Spielern, Speichern und kaputte Spielstände. Eine Uhr und ein Zufallsgenerator lassen sich dem Konstruktor übergeben.
+Die Tests decken ab: Töne setzen, 40.000 zufällige feindliche Nachrichten, Würfeln, Tempowechsel ohne Sprung, Wunsch, Drop, Rückgängig mit zwei Spielern, Teile und Song, Speichern, alte und kaputte Spielstände. Eine Uhr und ein Zufallsgenerator lassen sich dem Konstruktor übergeben.
 
 **Nicht automatisch geprüft:** Klang, Gleichlauf zwischen mehreren Geräten, Raster und Bühne im Browser. Nach Änderungen am Ton mit zwei echten Geräten nebeneinander anhören.
 
 ## 13. Bekannte Grenzen
 
-- Es gibt nur einen Takt. Strophe und Refrain oder ein Abspielen mehrerer Muster nacheinander fehlen.
-- „Leeren“ und „Zufall“ wirken sofort für alle und lassen sich nicht rückgängig machen. Beim Leeren erscheint auch kein Hinweis, wer es war.
-- Lautstärken lassen sich nicht mischen, es gibt nur laut oder stumm.
-- Der fertige Song lässt sich nicht aufnehmen oder teilen.
+- Zwei Leute können nicht gleichzeitig an verschiedenen Teilen arbeiten.
+- Es gibt kein Wiederherstellen nach ↶.
+- Kurven hat jeder für sich: Die Einstellungen der anderen sieht man nicht, nur das Ergebnis.
+- Die WAV-Datei enthält höchstens 7 Minuten und keine Geräusche vom Board.
 - Das Raster ist ein Canvas und lässt sich nicht per Tastatur oder Screenreader bedienen.
-- Der DROP braucht jeden Spieler. Wer das Handy weglegt, blockiert ihn.
 - Bluetooth-Boxen können hörbar nachlaufen, wenn der Browser ihre Latenz nicht richtig meldet.
 - Nach der letzten Bühne ab 5000 Fans kommt kein neues Ziel mehr.

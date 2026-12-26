@@ -12,7 +12,7 @@ export const bandPage = gamePage({
   css: `:root { --night: #0c0a1f; --card: rgba(19, 15, 48, .9); }
 h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #go { color: #042a2b; }
-#scores, #botButton, #hint { display: none; }
+#scores, #botButton, #hint, #ping { display: none; }
 #banner { top: 84px !important; }
 #feed { top: 62px; }
 #fans { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 12px; pointer-events: none; }
@@ -25,28 +25,121 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #wish .meter { margin-top: 5px; background: #1b123822; } #wish .meter i { background: #ff3d8b; } #wish.ok .meter i { background: #14b86a; }
 #drop { position: fixed; left: 50%; transform: translateX(-50%); height: 64px; padding: 0 34px; border-radius: 20px; background: #ff3d8b; color: #2b0014; font-size: 25px; box-shadow: 0 5px 0 #8f1148; animation: throb .45s infinite alternate; }
 @keyframes throb { to { filter: brightness(1.35); } }
-#bar { position: fixed; left: 50%; transform: translateX(-50%); width: min(920px, 100vw); padding: 0 10px; display: flex; gap: 6px; }
-#bar button { flex: 1; height: 42px; border-radius: 13px; background: #2a2160; font-size: 14px; white-space: nowrap; }
-#bar button.on { background: #ff5454; color: #2b0008; font-weight: 700; }
-#tabs { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom)); width: min(920px, 100vw); padding: 0 10px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
-#tabs button { height: 56px; border-radius: 15px; background: #1b1545; font-size: 22px; line-height: 1; padding: 0; }
-#tabs small { display: block; font-size: 11px; margin-top: 4px; }
-#tabs button[aria-pressed=true] { background: var(--c); color: #0c0a1f; font-weight: 700; }
-#tabs button.muted { opacity: .45; }
-#pads { position: fixed; left: 50%; transform: translateX(-50%); width: min(920px, 100vw); padding: 0 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+/* Everything below the stage: parts, one page, navigation. */
+#desk { --c: #39e0c8; --plain: #2a2160; position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: min(920px, 100vw);
+  padding: 6px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  display: grid; grid-template: 'parts' auto 'work' minmax(0, 1fr) 'menu' auto / minmax(0, 1fr); gap: 7px; }
+#desk button { border-radius: 12px; background: var(--plain); min-height: 42px; padding: 0 6px; font-size: 14px; line-height: 1.1; min-width: 0; }
+#desk button small { display: block; font-size: 11px; margin-top: 2px; }
+#desk button[aria-pressed=true] { background: var(--c); color: #0c0a1f; font-weight: 700; }
+#desk button:disabled { opacity: .35; cursor: default; }
+#desk button:not(:disabled):active { filter: brightness(1.35); }
+#desk .danger { box-shadow: inset 0 0 0 2px #ff5a7a88; }
+#desk kbd { display: none; font: 700 10px/1 Consolas, monospace; opacity: .65; }
+#desk h2 { font-size: 13px; font-weight: 700; color: #c3bde6; margin: 2px 2px -2px; }
+
+#parts { grid-area: parts; display: flex; gap: 5px; }
+#partList { display: flex; gap: 5px; flex: 1; min-width: 0; }
+#partList button { flex: 0 1 58px; font-weight: 800; position: relative; }
+#partList .playing::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 7px; height: 7px; margin-left: -3.500px; border-radius: 50%; background: #ff3d8b; }
+#undo { flex: none; padding: 0 12px !important; } #copy { flex: 0 1 46px !important; font-size: 19px !important; }
+
+#work { grid-area: work; position: relative; min-height: 0; }
+.sheetPage { position: absolute; inset: 0; display: grid; gap: 7px; align-content: start; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.tiles { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 5px; }
+.split { display: grid; gap: 7px; } .split > div { display: grid; gap: 7px; align-content: start; min-width: 0; }
+
+#notes { display: flex; flex-direction: column; gap: 7px; }
+#pad { flex: 1; min-height: 0; touch-action: none; cursor: pointer; }
+#moves { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 5px; }
+#moves button { grid-column: span 2; padding: 0 2px; } #moves [data-act=half] { grid-column: span 4; }
+#moves.all [data-act=half] { display: none; } #moves.all [data-act=clear] { grid-column: span 4; }
+#curve { display: grid; gap: 6px; } #curve .tiles button { min-height: 38px; padding: 0 1px; font-size: 13px; }
+#curve .fields { min-height: 134px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; align-content: start; }
+.fields .wide { grid-column: 1 / -1; }
+
+.fader { display: grid; grid-template-columns: 1fr auto; font-size: 13px; color: #d9d3f5; min-width: 0; } .fader b { color: #fff; font-variant-numeric: tabular-nums; }
+.fader input { grid-column: 1 / -1; }
+#desk input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 26px; margin: 0; border-radius: 9px; cursor: pointer; touch-action: pan-y;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 60%, #14112a) var(--f, 50%), #1b1545 var(--f, 50%)); }
+#desk input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 26px; border-radius: 6px; background: #fff; }
+#desk input[type=range]::-moz-range-thumb { width: 12px; height: 26px; border: 0; border-radius: 6px; background: #fff; }
+
+#desk #mix { grid-area: work; position: relative; inset: auto; align-content: stretch; }
+.strip { background: #17123a; border-radius: 14px; padding: 6px; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 7px; align-items: center; border-left: 5px solid var(--c); }
+.strip.silent .mini { opacity: .3; }
+.strip .name { text-align: left; white-space: nowrap; background: none !important; color: #fff !important; font-weight: 700; padding: 0 4px !important; min-height: 36px !important; }
+.strip.chosen { background: #2c2468; }
+.mini { width: 100%; height: 38px; border-radius: 8px; background: #0c0a1f; touch-action: none; cursor: crosshair; display: block; }
+.strip .knobs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 42px) minmax(0, 1fr); gap: 5px; align-items: center; }
+#desk .knobs button { min-height: 34px; padding: 0; font-weight: 800; }
+
+#pads { grid-template-columns: repeat(3, 1fr); grid-auto-rows: minmax(0, 1fr); align-content: stretch; }
 #pads button { border-radius: 18px; font-size: clamp(20px, 5vh, 34px); line-height: 1.05; background: var(--c); color: #0c0a1f; font-weight: 700; box-shadow: inset 0 -6px 0 #0003; }
-#pads small { display: block; font-size: 13px; margin-top: 3px; }
-#pads button:active { transform: scale(.95); filter: brightness(1.3); }
+#pads small { font-size: 13px; margin-top: 3px; }
+#pads button:active { transform: scale(.95); }
+
+#slots { --n: 5; } #slots button { min-height: 54px; font-size: 18px; font-weight: 800; } #slots .now { box-shadow: inset 0 -5px 0 #fff; }
+#scale button { min-height: 50px; font-size: 16px; font-weight: 700; } #scale .fits { box-shadow: inset 0 0 0 2px #ffd84a; }
+#keyList button { min-height: 38px; } #order { min-height: 42px; } #order p { font-size: 14px; color: #c3bde6; grid-column: 1 / -1; align-self: center; }
+#order .now { box-shadow: inset 0 -5px 0 #ff3d8b; }
+.waves svg { width: 26px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.500; vertical-align: middle; }
+#keepForm { display: flex; gap: 5px; margin: 0; } #keepForm input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 0 12px; border-radius: 12px; border: 2px solid #4a3f8a; background: #150e33; color: #fff; user-select: text; -webkit-user-select: text; }
+#songPage a { color: #9ff3e6; font-size: 15px; padding: 10px 2px; }
+
+#menu { grid-area: menu; display: grid; gap: 5px; }
+#menu div { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+#menu button { min-height: 49px; font-size: 20px; padding: 0; background: #1b1545; }
+#menu .silent { opacity: .45; }
+
 #feed div:nth-last-child(n+3) { display: none; }
-@media (max-height: 519px) { #wish { left: 190px; right: 176px; transform: none; width: auto; } }
-@media (min-width: 700px) { #pads { grid-template-columns: repeat(6, 1fr); } }
-@media (max-width: 620px) { #ping { display: none; } }`,
+@media (max-width: 699px) and (min-height: 520px) {
+  /* The mixer has to fit on a phone without scrolling. */
+  .strip { padding: 4px 6px; } .strip .name { min-height: 28px !important; } .mini { height: 28px; } #desk .knobs button { min-height: 32px; } 
+  #mix { gap: 5px; } #menu button { min-height: 46px; } #chords h2 { margin-top: 0; } #chords .tiles button { padding: 0 2px; }
+}
+@media (min-width: 700px) {
+  #pads { grid-template-columns: repeat(4, 1fr); }
+  .split { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #moves { grid-template-columns: repeat(10, minmax(0, 1fr)); } #moves button, #moves.all [data-act=clear] { grid-column: auto; }
+  #moves:not(.all) { grid-template-columns: repeat(11, minmax(0, 1fr)); } #moves [data-act=half] { grid-column: auto; }
+}
+@media (min-width: 1100px) and (min-height: 520px) {
+  #desk { width: min(1500px, 100vw); grid-template: 'mix parts' auto 'mix work' minmax(0, 1fr) 'mix menu' auto / 330px minmax(0, 1fr); gap: 8px 14px; }
+  #desk #mix { grid-area: mix; grid-template-rows: repeat(5, minmax(0, 1fr)) auto; }
+  #menu .players, #menu [data-page=mix] { display: none; } #menu .pages { grid-template-columns: repeat(4, 1fr); } #slots { --n: 9; } .strip { grid-template-columns: 104px minmax(0, 1fr); }
+}
+@media (hover: hover) and (min-width: 1100px) { #desk kbd { display: inline; margin-left: 5px; } }
+@media (max-height: 519px) {
+  #wish { left: 190px; right: 204px; transform: none; width: auto; }
+  #feed { top: 69px; right: 140px; } #feed div:nth-last-child(n+2) { display: none; }
+  #desk { width: 100vw; grid-template: 'menu parts' auto 'menu work' minmax(0, 1fr) / 118px minmax(0, 1fr); padding-top: 4px; gap: 5px 8px; }
+  #menu { grid-template-columns: 1fr 1fr; } #menu div { grid-template-columns: 1fr; } #menu button { min-height: 0; font-size: 17px; }
+  #desk button { min-height: 36px; } #chords .tiles button { padding: 0 2px; font-size: 13px; }
+  #notes.curving { flex-direction: row; } #notes.curving > * { flex: 1 1 0; min-width: 0; } #curve { overflow-y: auto; touch-action: pan-y; align-content: start; }
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } #pads { grid-template-columns: repeat(6, 1fr); }
+  #mix { grid-template-columns: 1fr 1fr; }
+}
+`,
   extra: `<div id="game" hidden>
   <div id="fans"><b id="fanCount" class="big"></b><small id="venue"></small><div class="meter" id="fanMeter"><i></i></div></div>
   <div id="wish" hidden><strong></strong><div class="meter"><i></i></div></div>
   <button id="drop" class="big" hidden></button>
-  <div id="pads" hidden></div>
-  <div id="bar"><button id="half"></button><button id="dice">🎲 Zufall</button><button id="mute">Stumm</button><button id="clear">Leeren</button><button id="style"></button></div>
-  <div id="tabs"></div>
+  <div id="desk">
+    <div id="parts"><div id="partList" role="group" aria-label="Teile"></div><button id="undo"></button></div>
+    <div id="work">
+      <section class="sheetPage" id="notes"><div id="pad" role="img" aria-label="Raster"></div><div id="moves"></div><div id="curve" hidden></div></section>
+      <section class="sheetPage" id="chords" hidden></section>
+      <section class="sheetPage" id="sound" hidden></section>
+      <section class="sheetPage" id="songPage" hidden></section>
+      <section class="sheetPage" id="pads" hidden></section>
+    </div>
+    <section class="sheetPage" id="mix" hidden></section>
+    <nav id="menu" aria-label="Seiten"><div class="players"></div><div class="pages"></div></nav>
+  </div>
 </div>`,
+  links: '<a href="/kapelle/neues" target="_blank" rel="noopener">Was ist neu?</a>',
 });

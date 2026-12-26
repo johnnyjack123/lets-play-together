@@ -15,7 +15,10 @@ import { createCertificate } from './src/cert.js';
 import { Game } from './src/game.js';
 import { runBand } from './src/band-client.js';
 import { BandGame } from './src/band-game.js';
+import { changesPage } from './src/band-changes.js';
 import { bandPage } from './src/band-page.js';
+import { createBand } from './src/band-sound.js';
+import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
 import { listenTo } from './src/deck-ears.js';
 import { DeckGame } from './src/deck-game.js';
@@ -83,7 +86,8 @@ const routes = {
   '/rennen': [html, racePage],
   '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createNetcode, motion, buildTrack);\n`],
   '/kapelle': [html, bandPage],
-  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit);\n`],
+  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})());\n`],
+  '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
   '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION })});\n`],
   '/hoeher': [html, skyPage],

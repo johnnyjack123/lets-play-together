@@ -1,12 +1,27 @@
+import { bandTools } from './band-tools.js';
 import { Roster } from './roster.js';
 
-const STEPS = 16;
-const TRACKS = ['beat', 'bass', 'keys', 'lead', 'zoo'];
+const tools = bandTools();
+const { STEPS, TRACKS, STYLES, RANGES, QUALITIES } = tools;
 const PADS = 12;
 const HORN = 0;
 const APPLAUSE = 1;
-/** Tempo of each style in beats per minute; the sounds belong to the browser. */
-const TEMPOS = [88, 118, 134, 150, 102];
+/** Names of the tracks in messages to the players. */
+const LABELS = { beat: 'Beat', bass: 'Bass', keys: 'Tasten', lead: 'Melodie', zoo: 'Zoo' };
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const MAX_ORDER = 16;
+const MAX_CHORDS = 8;
+const MAX_OWN = 12;
+const MAX_UNDO = 30;
+/** Changes of the same thing within this time in milliseconds are undone together. */
+const SAME_MOVE = 1500;
+/** Chords of the styles before version 2.4.0, for old saved songs. All of them were in A minor. */
+const OLD_CHORDS = [
+  [[0, 1], [8, 0], [3, 0], [10, 0]], [[0, 1], [5, 1], [10, 0], [3, 0]], [[0, 1], [0, 1], [8, 0], [10, 0]],
+  [[0, 1], [8, 0], [10, 0], [0, 1]], [[0, 1], [10, 0], [8, 0], [10, 0]],
+];
+/** Ways to replace a whole pattern, with the text for the other players. */
+const FILLS = { curve: 'malt eine Kurve', vary: 'variiert', more: 'füllt auf', fewer: 'dünnt aus', shift: 'verschiebt', draw: 'zeichnet' };
 /** Fans needed for each venue. */
 const VENUES = [0, 25, 80, 200, 450, 1000, 2200, 5000];
 
@@ -32,16 +47,50 @@ const WISHES = [
   { text: 'Kunstpause: 14, 15 und 16 leer', check: (g) => g.total() >= 6 && [13, 14, 15].every((s) => TRACKS.every((t) => g.live(t)[s] === 0)) },
   { text: 'Alle fünf Instrumente gleichzeitig', check: (g) => TRACKS.every((t) => g.notes(t) >= 2) },
   { text: 'Wir wollen einen anderen Stil!', check: (g, w) => g.style !== w.style },
+  { text: 'Was Fröhliches! Spielt in Dur', check: (g) => g.mode === 0 },
+  { text: 'Was Trauriges! Spielt in Moll', check: (g) => g.mode === 1 },
+  { text: 'Schneller! Mindestens 140 BPM', check: (g) => g.sound.bpm >= 140 },
+  { text: 'Kuschelrunde: höchstens 90 BPM', check: (g) => g.sound.bpm <= 90 },
+  { text: 'Klingt wie in der Kirche: viel Hall', check: (g) => g.sound.rev >= 0.7 },
+  { text: 'Etwas Jazz: ein Akkord mit 7', check: (g) => g.heard().prog.some(({ q }) => q >= 2 && q <= 4) },
+  { text: 'Solo für die Melodie!', check: (g) => g.solo.size === 1 && g.solo.has('lead') && g.notes('lead') >= 3 },
+  { text: 'Doppeltes Tempo beim Bass', check: (g) => g.speed.bass === 2 && g.notes('bass') >= 2 },
+  { text: 'Ein zweiter Teil, der anders klingt', check: (g) => new Set(g.parts.map((part) => JSON.stringify(part.tracks))).size >= 2 },
   { text: 'Alle zusammen auf die Tröte!', live: true, check: (g) => [...g.players.values()].every((p) => g.clock() - p.hornAt < 3000) },
   { text: 'Eigenapplaus! 10-mal klatschen lassen', live: true, check: (g, w) => w.applause >= 10 },
   { text: 'Soundboard-Gewitter: 25 Geräusche', live: true, check: (g, w) => w.pads >= 25 },
   { text: 'Jeder setzt 3 neue Töne', live: true, check: (g) => [...g.players.values()].every((p) => p.placed >= 3) },
 ];
 
+const steps = (value) => Array.from({ length: STEPS }, (_, s) => (Number.isInteger(value?.[s]) ? value[s] & 255 : 0));
+const isChord = (x) => Number.isInteger(x?.d) && x.d >= 0 && x.d < 12 && Boolean(QUALITIES[x.q]) && Number.isInteger(x.q);
+const chords = (value) => (Array.isArray(value) ? value.slice(0, MAX_CHORDS).filter(isChord).map(({ d, q }) => ({ d, q })) : []);
+const isStep = (value) => Number.isInteger(value) && value >= 0 && value < STEPS;
+const inside = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
+
+/** Cleans up one value of a sound; returns `undefined` if it is unusable. */
+function soundValue(key, value) {
+  if (Object.hasOwn(RANGES, key)) {
+    const [low, high] = RANGES[key];
+    return Number.isFinite(value) ? Math.round(Math.min(high, Math.max(low, value)) * 100) / 100 : undefined;
+  }
+  if (['bass', 'keys', 'lead'].includes(key)) {
+    return tools.WAVES.includes(value) ? value : undefined;
+  }
+  if (key === 'drums') {
+    return inside(value, 0, 2) ? value : undefined;
+  }
+  return key === 'kick' && Array.isArray(value) ? [...new Set(value.filter(isStep))] : undefined;
+}
+
+/** Complete sound from untrusted data; what is missing comes from `base`. */
+const cleanSound = (raw, base) => Object.fromEntries(Object.keys(base).map((key) => [key, soundValue(key, raw?.[key]) ?? structuredClone(base[key])]));
+const cleanName = (raw) => [...String(raw ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 16).join('');
+
 /**
- * Cooperative music making: a shared one-bar loop with five instruments, a live soundboard
- * and an audience that keeps asking for things. Browsers create the sound themselves
- * and follow the clock of the server, so everybody hears the same beat.
+ * Cooperative music making: shared one-bar patterns with five instruments and a chord progression, up to eight
+ * of them arranged to a song, a live soundboard and an audience that keeps asking for things.
+ * Browsers create the sound themselves and follow the clock of the server, so everybody hears the same beat.
  */
 export class BandGame extends Roster {
   /**
@@ -55,17 +104,45 @@ export class BandGame extends Roster {
     this.botsEnabled = false;
     /** Set when there is something new to save. @type {boolean} */
     this.changed = false;
-    this.tracks = Object.fromEntries(TRACKS.map((name) => [
-      name, Array.from({ length: STEPS }, (_, s) => (Number.isInteger(saved?.tracks?.[name]?.[s]) ? saved.tracks[name][s] & 255 : 0)),
-    ]));
+    /** Own sounds of the group with their names. @type {{name: string, sound: any}[]} */
+    this.own = (Array.isArray(saved?.own) ? saved.own : []).slice(0, MAX_OWN).map((x) => ({ name: cleanName(x?.name) || 'Mein Stil', sound: cleanSound(x?.sound, STYLES[0].sound) }));
+    /** Index of the chosen style, own ones follow after the built-in ones; -1 for a random sound. @type {number} */
+    this.style = inside(saved?.style, -1, STYLES.length + this.own.length - 1) ? saved.style : 0;
+    this.sound = cleanSound(saved?.sound, this.styles()[this.style]?.sound ?? STYLES[0].sound);
+    this.key = inside(saved?.key, 0, 11) ? saved.key : 9;
+    this.mode = saved?.mode === 0 ? 0 : 1;
+    const old = saved?.tracks ? OLD_CHORDS[this.style] : null;
+    const start = { id: 'A', prog: old?.map(([d, q]) => ({ d, q })) ?? structuredClone(tools.PROGRESSIONS[this.mode][0][1]), bars: 1, tracks: this.patterns(saved?.tracks) };
     if (!saved) {
       // A plain beat to start with, so that nobody faces silence.
-      this.tracks.beat = [1, 0, 8, 0, 3, 0, 8, 0, 1, 0, 9, 0, 3, 0, 8, 0];
+      start.tracks.beat = [1, 0, 8, 0, 3, 0, 8, 0, 1, 0, 9, 0, 3, 0, 8, 0];
     }
+    /** Patterns with their chords, by letter. @type {{id: string, prog: {d: number, q: number}[], bars: number, tracks: Record<string, number[]>}[]} */
+    this.parts = [];
+    for (const raw of Array.isArray(saved?.parts) ? saved.parts : []) {
+      const prog = chords(raw?.prog);
+      if (LETTERS.includes(raw?.id) && prog.length > 0 && !this.parts.some((part) => part.id === raw.id)) {
+        this.parts.push({ id: raw.id, prog, bars: raw.bars === 2 ? 2 : 1, tracks: this.patterns(raw.tracks) });
+      }
+    }
+    if (this.parts.length === 0) {
+      this.parts.push(start);
+    }
+    /** Letter of the part that everybody works on. @type {string} */
+    this.active = this.parts.some((part) => part.id === saved?.active) ? saved.active : this.parts[0].id;
+    /** The song as a list of letters. @type {string[]} */
+    this.order = this.cleanOrder(saved?.order);
     this.muted = new Set();
+    this.solo = new Set();
+    /** Tracks that the dice for everything must not touch. @type {Set<string>} */
+    this.safe = new Set((Array.isArray(saved?.safe) ? saved.safe : []).filter((name) => TRACKS.includes(name)));
+    this.speed = Object.fromEntries(TRACKS.map((name) => [name, [0.5, 1, 2].includes(saved?.speed?.[name]) ? saved.speed[name] : 1]));
+    this.volume = Object.fromEntries(TRACKS.map((name) => [name, saved?.volume?.[name] >= 0 && saved.volume[name] <= 1 ? saved.volume[name] : 0.8]));
     this.fans = Number.isFinite(saved?.fans) && saved.fans >= 0 ? saved.fans : 0;
-    this.style = Number.isInteger(saved?.style) && TEMPOS[saved.style] ? saved.style : 0;
     this.origin = { at: clock(), step: 0 };
+    /** What plays from which step on, and what played before that. */
+    this.now = { at: 0, song: false, part: this.active };
+    this.before = null;
     this.hype = 0;
     this.drop = null;
     this.dropVotes = new Set();
@@ -74,6 +151,16 @@ export class BandGame extends Roster {
     this.wishPause = 6;
     this.events = [];
     this.fresh = true;
+    this.whole = false;
+  }
+
+  /**
+   * Patterns of the part that everybody works on.
+   *
+   * @returns {Record<string, number[]>} 16 bit masks per track.
+   */
+  get tracks() {
+    return this.current.tracks;
   }
 
   /**
@@ -85,7 +172,7 @@ export class BandGame extends Roster {
   addPlayer(name) {
     const p = this.createPlayer(name);
     if (p) {
-      Object.assign(p, { hornAt: -1e9, placed: 0, padBudget: 10, track: 'beat', doing: 0 });
+      Object.assign(p, { hornAt: -1e9, placed: 0, padBudget: 10, track: 'beat', doing: 0, undo: [] });
     }
     return p;
   }
@@ -96,7 +183,10 @@ export class BandGame extends Roster {
    * @param {number} id - Player id.
    */
   removePlayer(id) {
-    this.deletePlayer(id);
+    if (this.deletePlayer(id)) {
+      // Nobody should come back to a silent song and wonder why.
+      this.solo.clear();
+    }
     this.dropVotes.delete(id);
   }
 
@@ -114,60 +204,9 @@ export class BandGame extends Roster {
    */
   receive(id, message) {
     const p = this.players.get(id);
-    if (!p) {
-      return;
-    }
-    const known = TRACKS.includes(message.track);
-    if (message.t === 'cell' && known && Number.isInteger(message.s) && Number.isInteger(message.r)
-      && message.s >= 0 && message.s < STEPS && message.r >= 0 && message.r < 8) {
-      const bit = 1 << message.r;
-      const old = this.tracks[message.track][message.s];
-      const next = message.on === true ? old | bit : old & ~bit;
-      if (next !== old) {
-        this.tracks[message.track][message.s] = next;
-        p.placed += message.on === true ? 1 : 0;
-        p.doing = this.clock();
-        this.touch();
-      }
-    } else if (message.t === 'track' && known) {
-      p.track = message.track;
-      this.dirty = true;
-    } else if (message.t === 'track' && message.track === 'pads') {
-      p.track = 'pads';
-      this.dirty = true;
-    } else if (message.t === 'mute' && known) {
-      if (!this.muted.delete(message.track)) {
-        this.muted.add(message.track);
-      }
-      this.dirty = true;
-    } else if (message.t === 'clear' && known) {
-      this.tracks[message.track].fill(0);
-      this.touch();
-    } else if (message.t === 'dice' && known) {
-      this.tracks[message.track] = this.invent(message.track);
-      this.events.push(['dice', id, message.track]);
-      this.touch();
-    } else if (message.t === 'style') {
-      this.setStyle((this.style + 1) % TEMPOS.length);
-      this.events.push(['style', id]);
-    } else if (message.t === 'pad' && Number.isInteger(message.n) && message.n >= 0 && message.n < PADS && p.padBudget >= 1) {
-      p.padBudget--;
-      p.doing = this.clock();
-      this.hype = Math.min(1, this.hype + 0.004);
-      this.events.push(['pad', id, message.n]);
-      if (message.n === HORN) {
-        p.hornAt = this.clock();
-      }
-      if (this.wish) {
-        this.wish.pads++;
-        this.wish.applause += message.n === APPLAUSE ? 1 : 0;
-      }
-    } else if (message.t === 'drop' && this.hype >= 1 && !this.drop) {
-      if (this.dropVotes.size === 0) {
-        this.dropVoteAt = this.clock();
-      }
-      this.dropVotes.add(id);
-      this.dirty = true;
+    const handler = p && typeof message.t === 'string' && Object.hasOwn(HANDLERS, message.t) ? HANDLERS[message.t] : null;
+    if (handler) {
+      handler(this, p, message, TRACKS.includes(message.track));
     }
   }
 
@@ -188,7 +227,8 @@ export class BandGame extends Roster {
       this.drop = null;
     }
     if (this.dropVotes.size > 0) {
-      if (this.dropVotes.size >= this.players.size) {
+      // More than half is enough, otherwise one forgotten phone would block the drop.
+      if (this.dropVotes.size * 2 > this.players.size) {
         // One bar of tension from the next bar line on, then four bars of madness.
         this.drop = { start: (Math.floor(position / STEPS) + 1) * STEPS };
         this.hype = 0.15;
@@ -204,7 +244,12 @@ export class BandGame extends Roster {
     if (this.hype < 1) {
       this.hype = Math.max(0, this.hype - dt * 0.002);
     }
-    this.stepWish(dt);
+    if (this.now.song && this.order.length > 0) {
+      // During the concert the audience just listens. It likes songs with more than one part.
+      this.hype = Math.min(1, this.hype + (new Set(this.order).size > 1 ? dt * 0.008 : 0));
+    } else {
+      this.stepWish(dt);
+    }
   }
 
   /**
@@ -214,9 +259,11 @@ export class BandGame extends Roster {
    */
   info() {
     return {
-      t: 'info', bots: false, style: this.style, bpm: TEMPOS[this.style], origin: this.origin,
-      muted: [...this.muted], drop: this.drop, votes: [...this.dropVotes],
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, track: p.track })),
+      t: 'info', bots: false, bpm: this.sound.bpm, style: this.style, sound: this.sound, own: this.own.map((x) => x.name), key: this.key, mode: this.mode,
+      origin: this.origin, now: this.now, before: this.before, active: this.active, order: this.order,
+      parts: this.parts.map(({ id, prog, bars }) => ({ id, prog, bars })),
+      muted: [...this.muted], solo: [...this.solo], safe: [...this.safe], speed: this.speed, volume: this.volume, drop: this.drop, votes: [...this.dropVotes],
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, track: p.track, undo: p.undo.at(-1)?.label ?? '' })),
     };
   }
 
@@ -226,7 +273,7 @@ export class BandGame extends Roster {
    * @returns {object} JSON-serializable message.
    */
   sync() {
-    return { t: 'song', tracks: this.tracks };
+    return { t: 'song', patterns: this.allPatterns() };
   }
 
   /**
@@ -244,8 +291,11 @@ export class BandGame extends Roster {
       e: this.events,
     };
     if (this.fresh) {
-      message.tracks = this.tracks;
+      // Usually only the notes of one part change.
+      message.patterns = this.whole ? this.allPatterns() : { [this.active]: this.tracks };
+      message.whole = this.whole;
       this.fresh = false;
+      this.whole = false;
     }
     this.events = [];
     return message;
@@ -257,7 +307,8 @@ export class BandGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { tracks: this.tracks, fans: this.fans, style: this.style };
+    const { parts, active, order, key, mode, style, sound, own, speed, volume, fans } = this;
+    return { parts, active, order, key, mode, style, sound, own, speed, volume, safe: [...this.safe], fans };
   }
 
   /**
@@ -267,7 +318,17 @@ export class BandGame extends Roster {
    * @returns {number[]} One bit mask per step; all zero if the track is muted.
    */
   live(name) {
-    return this.muted.has(name) ? new Array(STEPS).fill(0) : this.tracks[name];
+    const silent = this.muted.has(name) || (this.solo.size > 0 && !this.solo.has(name)) || this.volume[name] === 0;
+    return silent ? tools.empty() : this.heard().tracks[name];
+  }
+
+  /**
+   * Part that is playing right now, which can differ from the one everybody works on.
+   *
+   * @returns {any} One of `parts`.
+   */
+  heard() {
+    return tools.locate(this.position(), this).part;
   }
 
   /**
@@ -339,15 +400,198 @@ export class BandGame extends Roster {
   }
 
   position() {
-    return this.origin.step + ((this.clock() - this.origin.at) / 60000) * TEMPOS[this.style] * 4;
+    return this.origin.step + ((this.clock() - this.origin.at) / 60000) * this.sound.bpm * 4;
   }
 
-  setStyle(style) {
+  /**
+   * Part that everybody works on.
+   *
+   * @returns {any} One of `parts`.
+   */
+  get current() {
+    return this.part(this.active);
+  }
+
+  /**
+   * Finds a part.
+   *
+   * @param {string} id - Letter, may be untrusted.
+   * @returns {any | undefined} One of `parts`.
+   */
+  part(id) {
+    return this.parts.find((part) => part.id === id);
+  }
+
+  /**
+   * Built-in styles followed by the own ones.
+   *
+   * @returns {{name: string, sound: any}[]} All styles.
+   */
+  styles() {
+    return [...STYLES, ...this.own];
+  }
+
+  /**
+   * Cleans up the patterns of a saved part.
+   *
+   * @param {any} raw - Untrusted data.
+   * @returns {Record<string, number[]>} 16 bit masks per track.
+   */
+  patterns(raw) {
+    return Object.fromEntries(TRACKS.map((name) => [name, steps(raw?.[name])]));
+  }
+
+  /**
+   * Patterns of all parts for the browsers.
+   *
+   * @returns {Record<string, Record<string, number[]>>} Patterns by letter and track.
+   */
+  allPatterns() {
+    return Object.fromEntries(this.parts.map((part) => [part.id, part.tracks]));
+  }
+
+  /**
+   * Removes entries of a song that do not exist.
+   *
+   * @param {any} list - Untrusted list of letters.
+   * @returns {string[]} At most 16 letters of existing parts.
+   */
+  cleanOrder(list) {
+    return (Array.isArray(list) ? list : []).filter((id) => this.part(id)).slice(0, MAX_ORDER);
+  }
+
+  /**
+   * Replaces the sound including the tempo.
+   *
+   * @param {any} sound - Complete, checked sound.
+   * @param {number} [style] - Index of the style it comes from.
+   */
+  setSound(sound, style = this.style) {
     // The position continues, so the beat does not jump when the tempo changes.
     this.origin = { step: this.position(), at: this.clock() };
+    this.sound = sound;
     this.style = style;
+    this.mark();
+  }
+
+  /**
+   * Switches what plays at the next bar line.
+   *
+   * @param {{song?: boolean, part?: string}} change - What becomes different.
+   */
+  play(change) {
+    const position = this.position();
+    if (position >= this.now.at) {
+      this.before = this.now;
+    }
+    this.now = { ...this.now, ...change, at: (Math.floor(position / STEPS) + 1) * STEPS };
+    this.dirty = true;
+  }
+
+  /**
+   * Works on another part. Without a running song it also becomes the one that plays.
+   *
+   * @param {string} id - Letter of an existing part.
+   */
+  open(id) {
+    this.active = id;
+    if (this.now.song && this.order.length > 0) {
+      this.now.part = id;
+    } else {
+      this.play({ part: id });
+    }
+    this.mark();
+  }
+
+  /** Notes that the settings changed and have to be sent and saved. */
+  mark() {
     this.dirty = true;
     this.changed = true;
+  }
+
+  /**
+   * Tells everybody what somebody did.
+   *
+   * @param {any} p - The player.
+   * @param {string} text - Goes on after the name.
+   */
+  say(p, text) {
+    this.events.push(['did', p.id, text]);
+  }
+
+  /**
+   * Opens the undo entry for a change. The same kind of change shortly afterwards joins the last entry.
+   *
+   * @param {any} p - Player who changes something.
+   * @param {string} key - Identifies what is changed.
+   * @param {string} label - Name for the player.
+   * @param {(() => void) | null} [back] - Restores the state from before the change.
+   * @returns {any} The entry.
+   */
+  remember(p, key, label, back = null) {
+    const now = this.clock();
+    let entry = p.undo.at(-1);
+    if (!entry || entry.key !== key || now - entry.at > SAME_MOVE) {
+      entry = { key, label, back, at: now, notes: new Map() };
+      p.undo.push(entry);
+      p.undo.splice(0, p.undo.length - MAX_UNDO);
+      this.dirty = true;
+    }
+    entry.at = now;
+    return entry;
+  }
+
+  /**
+   * Replaces the pattern of a track. Notes which bits this player changed, so that undo leaves the notes of others alone.
+   *
+   * @param {any} p - Player who changes it.
+   * @param {any} entry - Undo entry from `remember`.
+   * @param {string} track - Track name.
+   * @param {number[]} next - The new pattern.
+   * @param {string} [id] - Letter of the part.
+   */
+  write(p, entry, track, next, id = this.active) {
+    const current = this.part(id).tracks[track];
+    const key = `${id} ${track}`;
+    const note = entry.notes.get(key) ?? { id, track, changed: tools.empty(), old: tools.empty() };
+    let added = 0;
+    for (let s = 0; s < STEPS; s++) {
+      const difference = current[s] ^ next[s];
+      note.old[s] |= current[s] & difference & ~note.changed[s];
+      note.changed[s] |= difference;
+      added += bits(difference & next[s]);
+      current[s] = next[s];
+    }
+    entry.notes.set(key, note);
+    p.placed += added;
+    p.doing = this.clock();
+    this.touch();
+  }
+
+  /**
+   * Takes back the last change of a player.
+   *
+   * @param {any} p - The player.
+   */
+  undo(p) {
+    const entry = p.undo.pop();
+    if (!entry) {
+      return;
+    }
+    for (const { id, track, changed, old } of entry.notes.values()) {
+      const current = this.part(id)?.tracks[track];
+      if (current) {
+        changed.forEach((mask, s) => {
+          current[s] = (current[s] & ~mask) | (old[s] & mask);
+        });
+      }
+    }
+    entry.back?.();
+    // The notes may belong to a part that is not open at the moment.
+    this.whole = true;
+    this.touch();
+    this.mark();
+    this.say(p, `nimmt zurück: ${entry.label}`);
   }
 
   touch() {
@@ -401,36 +645,286 @@ export class BandGame extends Roster {
     this.wish = null;
     this.wishPause = 5;
   }
-
-  invent(name) {
-    const result = new Array(STEPS).fill(0);
-    const chance = (value) => this.random() < value;
-    if (name === 'beat') {
-      for (let s = 0; s < STEPS; s++) {
-        const strong = s % 4 === 0;
-        result[s] |= (s % 8 === 0 || chance(strong ? 0.5 : 0.1)) ? 1 : 0;
-        result[s] |= s % 8 === 4 ? (chance(0.5) ? 2 : 4) : 0;
-        result[s] |= chance(s % 2 === 0 ? 0.8 : 0.25) ? 8 : 0;
-        result[s] |= chance(0.06) ? 1 << (4 + Math.floor(this.random() * 4)) : 0;
-      }
-      return result;
-    }
-    // Short motif, repeated with small variations: that is what makes random notes sound intended.
-    const density = { bass: 0.45, keys: 0.22, lead: 0.42, zoo: 0.16 }[name];
-    let row = name === 'bass' ? Math.floor(this.random() * 4) : 2 + Math.floor(this.random() * 4);
-    const motif = Array.from({ length: 8 }, (_, s) => {
-      if (!chance(density + (s % 4 === 0 ? 0.3 : 0))) {
-        return 0;
-      }
-      const move = Math.floor(this.random() * 5) - 2;
-      // Bouncing off the ends keeps the melody from getting stuck there.
-      row = name === 'zoo' ? Math.floor(this.random() * 8) : row + move < 0 || row + move > 7 ? row - move : row + move;
-      return name === 'keys' ? (21 << Math.min(3, row)) & 255 : 1 << row;
-    });
-    motif[0] ||= 1 << row;
-    for (let s = 0; s < STEPS; s++) {
-      result[s] = s >= 8 && chance(0.2) ? 0 : motif[s % 8];
-    }
-    return result;
-  }
 }
+
+/** Swaps a member of a set in or out. */
+const flip = (set, value) => {
+  if (!set.delete(value)) {
+    set.add(value);
+  }
+};
+
+/** What the messages do. Every handler checks its own fields; `known` says that `m.track` is a real track. */
+const HANDLERS = {
+  cell(g, p, m, known) {
+    // Somebody else may have opened another part while this message was on its way.
+    if (known && isStep(m.s) && inside(m.r, 0, 7) && (m.part === undefined || m.part === g.active)) {
+      const next = [...g.tracks[m.track]];
+      next[m.s] = m.on === true ? next[m.s] | (1 << m.r) : next[m.s] & ~(1 << m.r);
+      if (next[m.s] !== g.tracks[m.track][m.s]) {
+        g.write(p, g.remember(p, `cell ${g.active} ${m.track}`, `Töne ${LABELS[m.track]}`), m.track, next);
+      }
+    }
+  },
+  fill(g, p, m, known) {
+    if (known && Object.hasOwn(FILLS, m.how) && Array.isArray(m.steps) && m.steps.length === STEPS && m.steps.every((mask) => inside(mask, 0, 255)) && m.part === g.active) {
+      const text = `${FILLS[m.how]}: ${LABELS[m.track]}`;
+      const last = p.undo.at(-1);
+      const entry = g.remember(p, `${m.how} ${g.active} ${m.track}`, text);
+      if (entry !== last) {
+        g.say(p, text);
+      }
+      g.write(p, entry, m.track, m.steps);
+    }
+  },
+  clear(g, p, m, known) {
+    if (known && g.tracks[m.track].some(Boolean)) {
+      g.write(p, g.remember(p, `clear ${g.clock()}`, `${LABELS[m.track]} leeren`), m.track, tools.empty());
+      g.say(p, `leert ${LABELS[m.track]}`);
+    }
+  },
+  dice(g, p, m, known) {
+    if (known) {
+      g.write(p, g.remember(p, `dice ${g.clock()}`, `${LABELS[m.track]} würfeln`), m.track, tools.invent(m.track, g.sound, g.random));
+      g.say(p, `würfelt ${LABELS[m.track]}`);
+    }
+  },
+  all(g, p) {
+    const part = g.current;
+    const { prog } = part;
+    const entry = g.remember(p, `all ${g.clock()}`, 'Alles würfeln', () => {
+      part.prog = prog;
+    });
+    for (const track of TRACKS) {
+      if (!g.safe.has(track)) {
+        g.write(p, entry, track, tools.invent(track, g.sound, g.random));
+      }
+    }
+    part.prog = tools.randomChords(g.mode, g.random);
+    g.mark();
+    g.say(p, 'würfelt alles');
+  },
+  undo(g, p) {
+    g.undo(p);
+  },
+  track(g, p, m, known) {
+    if (known || ['chords', 'sound', 'mix', 'song', 'pads'].includes(m.track)) {
+      p.track = m.track;
+      g.dirty = true;
+    }
+  },
+  mute(g, p, m, known) {
+    if (known) {
+      flip(g.muted, m.track);
+      g.dirty = true;
+    }
+  },
+  solo(g, p, m, known) {
+    if (known) {
+      flip(g.solo, m.track);
+      g.say(p, g.solo.has(m.track) ? `Solo: ${LABELS[m.track]}` : `beendet Solo: ${LABELS[m.track]}`);
+    } else if (m.track === undefined) {
+      g.solo.clear();
+    }
+    g.dirty = true;
+  },
+  safe(g, p, m, known) {
+    if (known) {
+      flip(g.safe, m.track);
+      g.mark();
+    }
+  },
+  volume(g, p, m, known) {
+    if (known && m.v >= 0 && m.v <= 1) {
+      g.volume[m.track] = Math.round(m.v * 100) / 100;
+      g.mark();
+    }
+  },
+  speed(g, p, m, known) {
+    if (known && [0.5, 1, 2].includes(m.v)) {
+      g.speed[m.track] = m.v;
+      g.mark();
+    }
+  },
+  /** Chords of the open part and their length. */
+  chords(g, p, m) {
+    const prog = chords(m.prog);
+    const part = g.current;
+    if (prog.length > 0 && inside(m.bars, 1, 2) && m.part === g.active) {
+      const { prog: oldProg, bars } = part;
+      g.remember(p, `chords ${part.id} ${g.clock()}`, 'Akkorde', () => Object.assign(part, { prog: oldProg, bars }));
+      Object.assign(part, { prog, bars: m.bars });
+      g.mark();
+    }
+  },
+  key(g, p, m) {
+    if (inside(m.v, 0, 11) && m.v !== g.key) {
+      const { key } = g;
+      g.remember(p, 'key', 'Tonart', () => {
+        g.key = key;
+      });
+      g.key = m.v;
+      g.mark();
+      g.say(p, `wechselt die Tonart: ${tools.KEYS[m.v]}`);
+    }
+  },
+  mode(g, p, m) {
+    if (inside(m.v, 0, 1) && m.v !== g.mode) {
+      const { mode } = g;
+      const old = g.parts.map((part) => [part, part.prog]);
+      g.remember(p, `mode ${g.clock()}`, 'Dur/Moll', () => {
+        g.mode = mode;
+        old.forEach(([part, prog]) => {
+          part.prog = prog;
+        });
+      });
+      g.parts.forEach((part) => {
+        part.prog = tools.toMode(part.prog, mode, m.v);
+      });
+      g.mode = m.v;
+      g.mark();
+      g.say(p, `wechselt nach ${m.v ? 'Moll' : 'Dur'}`);
+    }
+  },
+  /** Chooses a style, or the next one without a number. */
+  style(g, p, m) {
+    const all = g.styles();
+    const index = m.n === undefined ? (g.style + 1) % all.length : m.n;
+    if (inside(index, 0, all.length - 1)) {
+      const { sound, style } = g;
+      g.remember(p, 'style', 'Stil', () => g.setSound(sound, style < g.styles().length ? style : -1));
+      g.setSound(structuredClone(all[index].sound), index);
+      g.say(p, `Stil: ${all[index].name}`);
+    }
+  },
+  restyle(g, p) {
+    const { sound, style } = g;
+    g.remember(p, `restyle ${g.clock()}`, 'Klang würfeln', () => g.setSound(sound, style < g.styles().length ? style : -1));
+    g.setSound(tools.randomSound(g.random), -1);
+    g.say(p, 'würfelt den Klang');
+  },
+  sound(g, p, m) {
+    const value = typeof m.key === 'string' ? soundValue(m.key, m.v) : undefined;
+    if (value !== undefined) {
+      const old = g.sound[m.key];
+      g.remember(p, `sound ${m.key}`, 'Klang', () => g.setSound({ ...g.sound, [m.key]: old }));
+      g.setSound({ ...g.sound, [m.key]: value });
+    }
+  },
+  /** Switches one step of the kick drum in the rules for random beats. */
+  kick(g, p, m) {
+    if (isStep(m.s)) {
+      const { kick } = g.sound;
+      HANDLERS.sound(g, p, { key: 'kick', v: kick.includes(m.s) ? kick.filter((s) => s !== m.s) : [...kick, m.s] });
+    }
+  },
+  keep(g, p, m) {
+    const name = cleanName(m.name) || `Mein Stil ${g.own.length + 1}`;
+    const found = g.own.findIndex((x) => x.name === name);
+    if (found >= 0 || g.own.length < MAX_OWN) {
+      const index = found >= 0 ? found : g.own.length;
+      g.own[index] = { name, sound: structuredClone(g.sound) };
+      g.style = STYLES.length + index;
+      g.mark();
+      g.say(p, `speichert den Stil „${name}“`);
+    }
+  },
+  /** Deletes an own style; the sound stays as it is. */
+  forget(g, p, m) {
+    const index = m.n - STYLES.length;
+    if (inside(index, 0, g.own.length - 1)) {
+      const [gone] = g.own.splice(index, 1);
+      g.style = g.style === m.n ? -1 : g.style > m.n ? g.style - 1 : g.style;
+      g.mark();
+      g.say(p, `löscht den Stil „${gone.name}“`);
+      g.remember(p, `forget ${g.clock()}`, 'Stil löschen', () => {
+        if (g.own.length < MAX_OWN) {
+          g.own.push(gone);
+        }
+      });
+    }
+  },
+  part(g, p, m) {
+    if (g.part(m.id) && m.id !== g.active) {
+      g.open(m.id);
+      g.say(p, `wechselt zu Teil ${m.id}`);
+    }
+  },
+  /** Copies the open part, because the next part of a song is usually a variation. */
+  copy(g, p) {
+    const id = LETTERS.find((letter) => !g.part(letter));
+    if (id) {
+      g.parts.push({ ...structuredClone(g.current), id });
+      g.parts.sort((a, b) => (a.id < b.id ? -1 : 1));
+      g.whole = true;
+      g.touch();
+      g.open(id);
+      g.say(p, `legt Teil ${id} an`);
+    }
+  },
+  remove(g, p, m) {
+    const part = g.part(m.id);
+    if (part && g.parts.length > 1) {
+      const { order } = g;
+      const index = g.parts.indexOf(part);
+      g.parts.splice(index, 1);
+      g.order = g.cleanOrder(order);
+      g.whole = true;
+      g.touch();
+      if (g.active === part.id) {
+        g.open(g.parts[Math.max(0, index - 1)].id);
+      }
+      g.mark();
+      g.say(p, `löscht Teil ${part.id}`);
+      g.remember(p, `remove ${g.clock()}`, `Teil ${part.id} löschen`, () => {
+        if (!g.part(part.id)) {
+          g.parts.push(part);
+          g.parts.sort((a, b) => (a.id < b.id ? -1 : 1));
+          g.order = g.cleanOrder(order);
+        }
+      });
+    }
+  },
+  /** Appends a part to the song (`add`) or removes one entry (`cut`). Single steps, so that fast taps of several people add up. */
+  order(g, p, m) {
+    const { order } = g;
+    if (m.add !== undefined ? g.part(m.add) && order.length < MAX_ORDER : inside(m.cut, 0, order.length - 1)) {
+      g.remember(p, `order ${g.clock()}`, 'Ablauf', () => {
+        g.order = g.cleanOrder(order);
+      });
+      g.order = m.add !== undefined ? [...order, m.add] : order.filter((_, i) => i !== m.cut);
+      g.mark();
+    }
+  },
+  /** Plays the song or only the open part. */
+  song(g, p, m) {
+    if (typeof m.on === 'boolean' && m.on !== g.now.song) {
+      g.play({ song: m.on, part: g.active });
+      g.say(p, m.on ? 'startet den Song' : `spielt nur Teil ${g.active}`);
+    }
+  },
+  pad(g, p, m) {
+    if (inside(m.n, 0, PADS - 1) && p.padBudget >= 1) {
+      p.padBudget--;
+      p.doing = g.clock();
+      g.hype = Math.min(1, g.hype + 0.004);
+      g.events.push(['pad', p.id, m.n]);
+      if (m.n === HORN) {
+        p.hornAt = g.clock();
+      }
+      if (g.wish) {
+        g.wish.pads++;
+        g.wish.applause += m.n === APPLAUSE ? 1 : 0;
+      }
+    }
+  },
+  drop(g, p) {
+    if (g.hype >= 1 && !g.drop) {
+      if (g.dropVotes.size === 0) {
+        g.dropVoteAt = g.clock();
+      }
+      g.dropVotes.add(p.id);
+      g.dirty = true;
+    }
+  },
+};
