@@ -517,3 +517,44 @@ test('crypt: an unfinished run continues after a restart with the same cards', (
   assert.equal(again.floor, 1);
   assert.deepEqual(back.cards, {});
 });
+
+test('saved games: the first start fixes the group for good', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3560 + Math.floor(Math.random() * 40));
+  const [anna, ben, cleo] = [await w.sign('signup', 'Anna'), await w.sign('signup', 'Ben'), await w.sign('signup', 'Cleo')];
+  await w.befriend(anna, ben, 'Ben');
+  await w.befriend(anna, cleo, 'Cleo');
+  const code = await w.lobbyOf(anna, 'keller');
+  const room = `keller~${code}`;
+  const view = async (as) => (await w.api(`social?lobby=${code}`, null, as)).lobby;
+  await w.api('social/enter', { code }, ben);
+  await view(ben);
+  assert.deepEqual([(await view(anna)).crew, (await view(anna)).fixes], [null, true]);
+  await w.api('social/start', { code }, anna);
+  const [save] = (await view(anna)).saves;
+  assert.deepEqual([save.locked, save.people.split(', ').sort()], [true, ['Anna', 'Ben']]);
+
+  const names = (cookie) => new Promise((done) => {
+    const socket = new WebSocket(`ws://localhost:${w.port}/${room}`, { headers: { cookie } });
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.t === 'hi') {
+        socket.send(JSON.stringify({ t: 'join', name: 'Falscher Name' }));
+      } else if (message.t === 'info' && message.players.length > 0) {
+        done(message.players.map(({ name }) => name));
+        socket.close();
+      }
+    };
+  });
+  assert.ok((await names(ben)).includes('Ben'), 'the name of the account counts');
+  assert.equal((await w.visit(room, cleo)).t, 'denied');
+  assert.match((await w.visit(room, cleo)).text, /fest zu: Anna, Ben/);
+  await w.api('social/start', { code }, anna);
+  assert.equal((await view(anna)).crew.length, 2, 'starting again adds nobody');
+
+  await w.api('social/create', { game: 'keller', name: 'Zu dritt' }, anna);
+  assert.equal((await view(cleo)).crew, null);
+  assert.equal((await w.visit(room, cleo)).t, 'me', 'a new saved game is open for a new group');
+  await w.api('social/game', { code, game: 'snake' }, anna);
+  await w.api('social/start', { code }, anna);
+  assert.equal((await w.visit(`snake~${code}`, ben)).t, 'you', 'games without progress stay open');
+});

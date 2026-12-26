@@ -49,6 +49,9 @@ export class Social {
       CREATE INDEX IF NOT EXISTS social_news_user ON social_news (user);
       UPDATE social_lobbies SET access = 'friends' WHERE access NOT IN ('friends', 'invite');
     `);
+    if (!this.all('PRAGMA table_info(social_saves)').some(({ name }) => name === 'locked')) {
+      db.exec('ALTER TABLE social_saves ADD COLUMN locked INTEGER NOT NULL DEFAULT 0');
+    }
     db.prepare("INSERT OR IGNORE INTO social_settings VALUES ('signup', ?)").run(signup ? 'open' : 'closed');
     if (!this.setting('single')) {
       // Up to version 2.0 people stayed in every lobby they had ever opened.
@@ -586,11 +589,11 @@ export class Social {
    *
    * @param {string} owner - Account id.
    * @param {string} game - Name of the game.
-   * @returns {{id: string, name: string, chosen: boolean, people: string}[]} `people` lists everybody who has played there.
+   * @returns {{id: string, name: string, chosen: boolean, locked: boolean, people: string}[]} `people` lists everybody who has played there, or the fixed group if it is `locked`.
    */
   savesOf(owner, game) {
-    return this.all("SELECT s.id, s.name, s.chosen, (SELECT group_concat(u.name, ', ') FROM social_players p JOIN user u ON u.id = p.user WHERE p.save = s.id) AS people FROM social_saves s WHERE s.owner = ? AND s.game = ? ORDER BY s.created, s.rowid", owner, game)
-      .map((row) => ({ id: row.id, name: row.name, chosen: row.chosen === 1, people: row.people ?? '' }));
+    return this.all("SELECT s.id, s.name, s.chosen, s.locked, (SELECT group_concat(u.name, ', ') FROM social_players p JOIN user u ON u.id = p.user WHERE p.save = s.id) AS people FROM social_saves s WHERE s.owner = ? AND s.game = ? ORDER BY s.created, s.rowid", owner, game)
+      .map((row) => ({ id: row.id, name: row.name, chosen: row.chosen === 1, locked: row.locked === 1, people: row.people ?? '' }));
   }
 
   /**
@@ -620,7 +623,7 @@ export class Social {
     }
     const id = randomCode(12);
     const title = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 28) : '';
-    this.run('INSERT INTO social_saves VALUES (?, ?, ?, ?, ?, 0)', id, owner, game, title || `Spielstand ${count + 1}`, Date.now());
+    this.run('INSERT INTO social_saves (id, owner, game, name, created, chosen) VALUES (?, ?, ?, ?, ?, 0)', id, owner, game, title || `Spielstand ${count + 1}`, Date.now());
     this.chooseSave(owner, id);
     return id;
   }
@@ -664,6 +667,31 @@ export class Social {
    */
   notePlayer(save, user) {
     this.run('INSERT OR IGNORE INTO social_players VALUES (?, ?)', save, user);
+  }
+
+  /**
+   * Fixes the group of a saved game for good. Everybody who has already played it belongs to it as well.
+   *
+   * @param {string} save - Id of the saved game.
+   * @param {string[]} users - Account ids of those who are there now. Ignored if the group is already fixed.
+   */
+  lockSave(save, users) {
+    if (this.run('UPDATE social_saves SET locked = 1 WHERE id = ? AND locked = 0', save) === 1) {
+      users.forEach((user) => this.notePlayer(save, user));
+    }
+  }
+
+  /**
+   * The fixed group of a saved game.
+   *
+   * @param {string} save - Id of the saved game.
+   * @returns {{id: string, name: string}[] | null} The people, or `null` as long as everybody in the lobby may join.
+   */
+  crewOf(save) {
+    if (this.get('SELECT locked FROM social_saves WHERE id = ?', save)?.locked !== 1) {
+      return null;
+    }
+    return this.all('SELECT u.id, u.name FROM social_players p JOIN user u ON u.id = p.user WHERE p.save = ? ORDER BY u.name COLLATE NOCASE', save).map((row) => ({ ...row }));
   }
 
   /**

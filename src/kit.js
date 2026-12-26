@@ -173,6 +173,11 @@ export function createKit(options) {
       $('status').textContent = '';
       kit.banner('', '');
       $('lobby').textContent = `Lobby von ${message.lobby}, Schwierigkeit: ${message.level}`;
+      if (message.name) {
+        // This saved game belongs to a fixed group, so the name is fixed as well.
+        $('name').value = message.name;
+      }
+      $('name').readOnly = Boolean(message.name);
       if (wantsToPlay) {
         requestJoin();
       }
@@ -398,7 +403,7 @@ export function createKit(options) {
   $('name').value = store.get('localStorage', 'rs-name') || pick(options.names);
   fetch('/account').then((response) => response.json()).then(({ name }) => {
     const before = store.get('localStorage', 'rs-account');
-    if (name && (!store.get('localStorage', 'rs-name') || (before && before !== name))) {
+    if (name && !$('name').readOnly && (!store.get('localStorage', 'rs-name') || (before && before !== name))) {
       // Somebody else has signed in on this device and should not play under the old name.
       $('name').value = name;
     }
@@ -406,7 +411,9 @@ export function createKit(options) {
   }).catch(() => {});
   $('joinForm').addEventListener('submit', (event) => {
     event.preventDefault();
-    store.set('localStorage', 'rs-name', $('name').value);
+    if (!$('name').readOnly) {
+      store.set('localStorage', 'rs-name', $('name').value);
+    }
     wantsToPlay = true;
     kit.startAudio();
     options.beforeJoin?.();
