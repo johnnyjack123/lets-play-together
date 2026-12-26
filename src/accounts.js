@@ -48,7 +48,7 @@ export async function openAccounts({ file = dataFile('accounts.db'), secret = lo
     database: db,
     telemetry: { enabled: false },
     logger: { level: 'error' },
-    emailAndPassword: { enabled: true, minPasswordLength: 6, maxPasswordLength: 128 },
+    emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
     session: { expiresIn: YEAR, updateAge: 24 * 3600 },
     plugins: [username({
       minUsernameLength: 2,
@@ -86,7 +86,7 @@ async function createAdmin(accounts) {
    Admin-Konto angelegt (wird nur einmal angezeigt)
    Name:     ${name}
    Passwort: ${password}
-   Anmelden unter /konto und dort das Passwort ändern.
+   Nach dem Anmelden unter Konto das Passwort ändern.
   ==================================================
 `);
 }
@@ -144,9 +144,10 @@ export async function changeAccount({ auth, social }, action, data, { cookie = '
   const password = typeof data?.password === 'string' ? data.password : '';
   const next = typeof data?.next === 'string' ? data.next : '';
   let invite = '';
-  if (action === 'signup' && !social.signupOpen()) {
+  if (action === 'signup') {
+    // An invitation is used up even while everybody may sign up, otherwise somebody else could use it later.
     invite = social.claimInvite(data?.code);
-    if (!invite) {
+    if (!invite && !social.signupOpen()) {
       return { status: 403, code: 'INVITE_NEEDED', cookies: [] };
     }
   }
@@ -187,4 +188,15 @@ export async function resetPassword({ auth }, name, password) {
   await context.internalAdapter.updatePassword(user.id, await context.password.hash(password));
   await context.adapter.deleteMany({ model: 'session', where: [{ field: 'userId', value: user.id }] });
   return true;
+}
+
+/**
+ * Ends all sessions of an account, on every device.
+ *
+ * @param {{auth: any, social: Social}} accounts - Result of `openAccounts`.
+ * @param {string} id - Account id.
+ */
+export async function endSessions({ auth }, id) {
+  const context = await auth.$context;
+  await context.adapter.deleteMany({ model: 'session', where: [{ field: 'userId', value: id }] });
 }

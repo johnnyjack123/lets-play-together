@@ -2,12 +2,11 @@
  * Browser part of the digging game: tapping, the hole, the skill tree and all menus.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {Record<string, any>} TREE - All skills by id.
  * @param {(entry: any, level: number, discount: number) => number} skillCost - Price of the next level.
  */
-export function runDig(createKit, createQr, TREE, skillCost) {
+export function runDig(createKit, TREE, skillCost) {
   const TAU = Math.PI * 2;
   /* Name, wall, block, block shadow, edge, things stuck in the ground, boss */
   const BIOMES = [
@@ -44,7 +43,7 @@ export function runDig(createKit, createQr, TREE, skillCost) {
       applyState(message);
     },
   };
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'tiefer',
     champion: '',

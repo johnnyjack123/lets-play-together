@@ -2,12 +2,11 @@
  * Browser part of the snake game: thumb steering, camera and neon canvas rendering.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
  */
-export function runSnake(createKit, createQr, createNetcode, motion) {
+export function runSnake(createKit, createNetcode, motion) {
   const TAU = Math.PI * 2;
   const SPACING = 12;
   const ITEMS = {
@@ -40,7 +39,7 @@ export function runSnake(createKit, createQr, createNetcode, motion) {
   });
   const input = { x: 0, y: 0 };
 
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'snake',
     champion: '{a} ist die fetteste Schlange!',

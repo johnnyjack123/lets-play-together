@@ -8,7 +8,7 @@ export const cryptPage = gamePage({
   shadow: '#4b2a9c',
   tag: 'Je tiefer der Keller, desto komischer die Untermieter.',
   button: 'Licht an und runter',
-  help: 'Links Daumen = laufen, Angriffe gehen von allein. Rechts: Fähigkeit und Rolle<br>PC: WASD, Leertaste = Rolle, E oder Klick = Fähigkeit, 1 bis 4 = Karte, R = neu mischen',
+  help: 'Links Daumen = laufen, Angriffe gehen von allein. Rechts: Fähigkeit und Rolle<br>PC: WASD, Leertaste = Rolle, E oder Klick = Fähigkeit, 1 bis 4 = Karte oder Ware, R = neu mischen',
   css: `:root { --night: #0d0a16; --card: rgba(26, 19, 44, .9); }
 h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #go { color: #170a33; }
@@ -45,12 +45,14 @@ h1 { font-size: clamp(32px, 9.2vw, 96px); }
 #camp button strong { font-size: 16px; display: block; } #camp button.mine { box-shadow: inset 0 0 0 3px #b78bff; }
 #shop button { width: 100%; display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; min-height: 54px; margin-bottom: 6px; } #shop span { font-size: 23px; } #shop b { font-size: 16px; } #shop button:disabled { opacity: .5; cursor: default; }
 #camp #ready { position: sticky; bottom: 0; width: 100%; text-align: center; background: #b78bff; color: #170a33; font-size: 18px; font-weight: 800; box-shadow: 0 0 0 8px #1a1330; } #camp #ready.mine { background: #5ae0b0; }
+@media (hover: hover) and (pointer: fine) { [data-key]::after { content: attr(data-key); display: table; margin: 4px auto 0; padding: 1px 7px; border-radius: 6px; background: #fff; color: #24143f; font-size: 12px; font-weight: 800; box-shadow: 0 2px 0 #0006; }
+  #reroll[data-key]::after { display: inline-block; margin: 0 0 0 8px; } #skill { width: 116px; height: 116px; } #dash { width: 102px; height: 102px; } }
 @media (max-height: 560px) { #offer { bottom: 10px; width: 52vw; } #offerCards button { min-height: 84px; } #party { top: 108px; } #build { bottom: 22px; width: 24vw; } #camp { top: 56px; } }`,
   extra: `<div id="game" hidden>
   <div id="purse"><div id="floor" class="big"></div><div id="gold"></div><div id="level"></div><div id="goal"></div><div id="xp"><i></i></div></div>
   <div id="party"></div><canvas id="map"></canvas>
-  <div id="controls"><button id="dash" class="pad"><b>💨</b>Rolle<i></i></button><button id="skill" class="pad"><b></b><span></span><i></i></button></div>
-  <div id="offer" hidden><p id="offerTitle"></p><div id="offerCards"></div><button id="reroll" hidden></button></div>
+  <div id="controls"><button id="dash" class="pad" data-key="Leertaste"><b>💨</b>Rolle<i></i></button><button id="skill" class="pad" data-key="E"><b></b><span></span><i></i></button></div>
+  <div id="offer" hidden><p id="offerTitle"></p><div id="offerCards"></div><button id="reroll" data-key="R" hidden></button></div>
   <div id="build"></div>
   <div id="camp" hidden></div>
 </div>`,

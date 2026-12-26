@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,22 +10,24 @@ import { CryptGame } from '../src/crypt-game.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const PASSWORD = 'test-pass-1';
 
-test('accounts: progress belongs to the account on every device and survives a restart', { timeout: 60000 }, async (t) => {
+/** Starts servers on a fresh data folder and offers the requests the tests need. */
+async function launch(t, port, prepare = () => {}) {
   const folder = mkdtempSync(join(tmpdir(), 'spieleabend-'));
-  const port = 3300 + Math.floor(Math.random() * 90);
+  prepare(folder);
   const base = `http://localhost:${port}`;
+  const world = { base, port, folder, output: '' };
   let server;
-  let output = '';
-  const start = async () => {
+  world.start = async () => {
     server = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: String(port), SAVE_DIR: folder }, stdio: ['ignore', 'pipe', 'inherit'] });
-    output = '';
+    world.output = '';
     server.stdout.on('data', (chunk) => {
-      output += chunk;
+      world.output += chunk;
     });
     for (let i = 0; i < 100; i++) {
       try {
-        await fetch(`${base}/status`);
+        await fetch(`${base}/health`);
         return;
       } catch {
         await wait(100);
@@ -32,124 +35,305 @@ test('accounts: progress belongs to the account on every device and survives a r
     }
     throw new Error('server did not start');
   };
-  const stop = async () => {
+  world.stop = async () => {
     const gone = new Promise((done) => server.once('exit', done));
     server.kill();
     await gone;
   };
   t.after(async () => {
-    await stop();
+    await world.stop();
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
-  const post = (action, data, headers = {}) => fetch(`${base}/account/${action}`, { method: 'POST', headers: { origin: base, ...headers }, body: JSON.stringify(data) });
-  const cookieOf = (response) => response.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
-  const goldOf = (name, token, cookie = '') => new Promise((done, fail) => {
-    const socket = new WebSocket(`ws://localhost:${port}/keller`, { headers: { cookie } });
-    socket.onerror = fail;
-    socket.onmessage = ({ data }) => {
-      const message = JSON.parse(data);
-      if (message.t === 'hi') {
-        socket.send(JSON.stringify({ t: 'join', name, token }));
-      } else if (message.t === 'me') {
-        socket.close();
-        done(message.gold);
-      }
-    };
-  });
-
-  writeFileSync(join(folder, 'keller.json'), JSON.stringify({ record: 3, profiles: [{ token: 'old', name: 'Erdnuss 27', gold: 321, kind: 'magier', forever: {} }] }));
-  await start();
-  assert.match(output, /Name: {5}admin\n {3}Passwort: \S{8,}/);
-  assert.equal((await post('signup', { name: 'Jörg', password: '123' })).status, 400);
-  assert.equal((await post('signup', { name: 'Jörg', password: 'geheim1' }, { origin: 'http://evil.example' })).status, 403);
-  const created = await post('signup', { name: 'Jörg', password: 'geheim1' });
-  assert.equal(created.status, 200, await created.text());
-  assert.match(created.headers.getSetCookie().join(), /HttpOnly/i);
-  let cookie = cookieOf(created);
-  assert.equal((await (await fetch(`${base}/account`, { headers: { cookie } })).json()).name, 'Jörg');
-  const taken = await post('signup', { name: 'jörg', password: 'geheim2' });
-  assert.match((await taken.json()).code, /ALREADY/);
-  assert.equal((await (await post('signin', { name: 'Jörg', password: 'falsch!' })).json()).code, 'INVALID_USERNAME_OR_PASSWORD');
-
-  assert.equal(await goldOf('Erdnuss 27', 'device', cookie), 321, 'old progress moves to the account');
-  await wait(100);
-  assert.equal(await goldOf('Erdnuss 27', 'stranger'), 0, 'guests cannot take it by name');
-  assert.equal(await goldOf('Erdnuss 27', `user:${1}`), 0);
-  const second = cookieOf(await post('signin', { name: 'JÖRG', password: 'geheim1' }));
-  await wait(100);
-  assert.equal(await goldOf('Anderer', 'phone', second), 321, 'other device, other player name');
-  for (let i = 0; i < 80 && !readFileSync(join(folder, 'keller.json'), 'utf8').includes('user:'); i++) {
-    await wait(100);
-  }
-  // The administrator closes the registration; every invitation works exactly once.
-  const adminCookie = cookieOf(await post('signin', { name: 'admin', password: output.match(/Passwort: (\S+)/)[1] }));
-  const api = async (action, data, as) => {
-    const response = await fetch(`${base}/social/${action}`, data ? { method: 'POST', headers: { origin: base, cookie: as }, body: JSON.stringify(data) } : { headers: { cookie: as } });
+  world.post = (action, data, headers = {}) => fetch(`${base}/account/${action}`, { method: 'POST', headers: { origin: base, ...headers }, body: JSON.stringify(data) });
+  world.cookieOf = (response) => response.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
+  world.sign = async (action, name, more = {}) => {
+    const response = await world.post(action, { name, password: PASSWORD, ...more });
+    assert.equal(response.status, 200, await response.text());
+    return world.cookieOf(response);
+  };
+  world.api = async (path, data, cookie = '') => {
+    const response = await fetch(`${base}/${path}`, data ? { method: 'POST', headers: { origin: base, cookie }, body: JSON.stringify(data) } : { headers: { cookie } });
     return { status: response.status, ...(await response.json()) };
   };
-  assert.equal((await api('signup', { open: false }, cookie)).status, 403);
-  assert.equal((await api('admin', null, cookie)).status, 403);
-  assert.equal((await api('signup', { open: false }, adminCookie)).status, 200);
-  assert.equal((await (await post('signup', { name: 'Kim', password: 'geheim3' })).json()).code, 'INVITE_NEEDED');
-  await api('invite', {}, adminCookie);
-  const [{ code }] = (await api('admin', null, adminCookie)).invites;
-  assert.equal((await post('signup', { name: 'Jörg', password: 'geheim3', code })).status, 400, 'a failed attempt does not use up the code');
-  const both = await Promise.all(['Kim', 'Alex'].map((name) => post('signup', { name, password: 'geheim3', code: ` ${code.toLowerCase().slice(0, 5)}-${code.slice(5)}` })));
-  assert.deepEqual(both.map((response) => response.status).sort(), [200, 403]);
-  const kim = cookieOf(both.find((response) => response.status === 200));
-  const kimName = (await (await fetch(`${base}/account`, { headers: { cookie: kim } })).json()).name;
-  assert.equal((await api('admin', null, adminCookie)).invites[0].user, kimName);
-
-  // Lobbies for friends only
-  const { link } = await api('lobby', { game: 'keller', access: 'friends' }, cookie);
-  const path = link.slice(1).replace('?lobby=', '~');
-  const visit = (as) => new Promise((done, fail) => {
-    const socket = new WebSocket(`ws://localhost:${port}/${path}`, { headers: { cookie: as } });
-    socket.onerror = fail;
+  world.admin = async () => world.cookieOf(await world.post('signin', { name: 'admin', password: world.output.match(/Passwort: (\S+)/)[1] }));
+  /** Sends a path exactly as written; `fetch` would clean it up. */
+  world.raw = (path, { method = 'GET', headers = {} } = {}) => new Promise((done, fail) => {
+    const req = request({ port, path, method, headers }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => done({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', fail);
+    req.end(method === 'POST' ? '[]' : undefined);
+  });
+  /** Joins a game; the answer is the first personal message, a refusal, or `closed`. */
+  world.play = (path, cookie, name = 'X') => new Promise((done) => {
+    const socket = new WebSocket(`ws://localhost:${port}/${path}`, { headers: { cookie } });
+    const closed = new Promise((end) => {
+      socket.onclose = () => {
+        end(true);
+        done({ t: 'closed' });
+      };
+    });
+    socket.onerror = () => {};
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
       if (message.t === 'hi') {
-        socket.send(JSON.stringify({ t: 'join', name: 'X', token: '' }));
+        socket.send(JSON.stringify({ t: 'join', name, token: 'user:1' }));
+      } else if (message.t === 'you' && !path.startsWith('keller')) {
+        done({ ...message, socket, closed });
       } else if (message.t === 'me' || message.t === 'denied') {
-        socket.close();
-        done(message);
+        done({ ...message, socket, closed });
       }
     };
   });
-  assert.equal((await visit(cookie)).gold, 321, 'gold counts in lobbies too');
-  assert.equal((await visit(kim)).t, 'denied');
-  assert.equal((await visit('')).t, 'denied');
-  assert.equal((await api('friend', { name: 'JÖRG' }, kim)).status, 200);
-  assert.equal((await visit(kim)).t, 'denied', 'a request alone is not enough');
-  assert.equal((await api('lobby', null, kim)).lobbies.length, 0);
-  const view = await api('', null, cookie);
-  assert.equal(view.friends[0].state, 'asks');
-  assert.equal((await api('accept', { id: view.friends[0].id }, kim)).status, 400, 'nobody can confirm the own request');
-  assert.equal((await api('accept', { id: view.friends[0].id }, cookie)).status, 200);
-  assert.equal((await visit(kim)).t, 'me');
-  assert.equal((await api('', null, kim)).lobbies.length, 1);
-  assert.equal((await api('unfriend', { id: view.friends[0].id }, cookie)).status, 200);
-  assert.equal((await visit(kim)).t, 'denied');
-  const lobby = path.split('~')[1];
-  assert.equal((await api('access', { code: lobby, access: 'link' }, kim)).status, 400);
-  assert.equal((await api('access', { code: lobby, access: 'link' }, cookie)).status, 200);
-  assert.equal((await visit('')).t, 'me');
-  await api('close', { code: lobby }, kim);
-  assert.equal((await visit(cookie)).t, 'me', 'only the owner can close it');
+  /** Joins and leaves again. */
+  world.visit = async (...args) => {
+    const result = await world.play(...args);
+    result.socket?.close();
+    await result.closed;
+    return result;
+  };
+  world.lobbyOf = async (cookie, game = '') => (await world.api('social/own', { game }, cookie)).link.split('=')[1];
+  world.befriend = async (one, two, nameOfTwo) => {
+    assert.equal((await world.api('social/friend', { name: nameOfTwo }, one)).status, 200);
+    const { friends } = await world.api('social', null, two);
+    assert.equal((await world.api('social/accept', { id: friends.find(({ state }) => state === 'asks').id }, two)).status, 200);
+  };
+  await world.start();
+  return world;
+}
 
-  await stop();
-  await start();
-  assert.ok(!output.includes('Passwort'), 'the password is shown only once');
-  assert.equal((await visit(cookie)).t, 'me', 'lobbies survive a restart');
-  await api('close', { code: lobby }, cookie);
-  assert.equal((await visit(cookie)).t, 'denied');
-  assert.equal((await post('password', { password: 'geheim1', next: 'geheim9' }, { cookie: second })).status, 200);
-  assert.equal((await post('signin', { name: 'Jörg', password: 'geheim1' })).status, 401);
-  cookie = cookieOf(await post('signin', { name: 'Jörg', password: 'geheim9' }));
-  assert.equal(await goldOf('Jörg', 'x', cookie), 321, 'still signed in after a restart');
-  const left = await post('signout', {}, { cookie });
-  assert.equal(left.status, 200);
-  assert.equal((await (await fetch(`${base}/account`, { headers: { cookie } })).json()).name, '');
+const inTime = (promise) => Promise.race([promise, wait(4000).then(() => false)]);
+
+test('wall: without a valid session there is nothing but the login', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3300 + Math.floor(Math.random() * 40));
+  const cookie = await w.sign('signup', 'Anna');
+  const code = await w.lobbyOf(cookie);
+  const forged = [
+    '', 'spieleabend.session_token=abc', `spieleabend.session_token=${'a'.repeat(32)}.${'b'.repeat(43)}=`,
+    cookie.replace(/.(?=\.)/, (letter) => (letter === 'x' ? 'y' : 'x')), cookie.replace(/\.[^;]*/, ''), cookie.replace(/=.*/, '=null'),
+  ];
+  const games = ['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'hoeher', 'keller'];
+  const paths = [
+    '/', '/lobby', '/lobby.js', '/social.js', '/freunde', '/verwaltung', '/social', '/admin', '/status', '/stream', `/stream/keller~${code}`, '/gibt-es-nicht', '/KELLER', '/keller/',
+    '/./keller.js', '/konto/../keller.js', '/%6beller.js', '/health/../keller.js', '/account/../keller.js', '/konto/', '/account/x', 'http://localhost/keller.js', '/server.js', '/save/accounts.db',
+    ...games.flatMap((game) => [`/${game}`, `/${game}.js`, `/${game}?lobby=${code}`]),
+  ];
+  for (const path of paths) {
+    for (const accept of ['*/*', 'text/html']) {
+      const { status, body, headers } = await w.raw(path, { headers: { accept } });
+      assert.equal(status, accept === 'text/html' ? 302 : 401, path);
+      assert.ok(body.length < 30, `${path} gives nothing away`);
+      if (status === 302) {
+        assert.match(headers.location, /^\/konto\?zu=/);
+      }
+    }
+  }
+  for (const bad of forged) {
+    assert.equal((await w.raw('/keller.js', { headers: { cookie: bad } })).status, 401, bad);
+    assert.equal((await w.play(`keller~${code}`, bad)).t, 'closed', bad);
+    assert.equal((await w.raw(`/stream/keller~${code}`, { headers: { cookie: bad } })).status, 401);
+  }
+  for (const path of ['/social/own', '/social/search', '/admin/signup', '/admin/reset', '/send/x', '/account/password', '/account/signout', '/account/delete', '/keller']) {
+    assert.equal((await w.raw(path, { method: 'POST', headers: { origin: w.base } })).status, 401, path);
+  }
+  for (const path of ['//', '/\\', '//keller.js', 'http://']) {
+    assert.ok((await w.raw(path)).status >= 400, path);
+  }
+  const page = await w.raw('/konto');
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.body, /Verwaltung|social\.js|keller/i);
+  assert.equal(page.headers['x-frame-options'], 'DENY');
+  assert.deepEqual(await w.api('account'), { status: 200, name: '', open: true });
+
+  // The same addresses work with an account, except for the administration.
+  assert.equal((await w.raw('/keller.js', { headers: { cookie } })).status, 200);
+  assert.equal((await w.raw('/keller', { headers: { cookie } })).headers.location, '/lobby?spiel=keller', 'games only exist in lobbies');
+  assert.equal((await w.raw('/verwaltung', { headers: { cookie } })).status, 404);
+  assert.doesNotMatch((await w.raw('/', { headers: { cookie } })).body, /verwaltung/i);
+  assert.equal((await w.api('admin', null, cookie)).status, 403);
+  for (const action of ['signup', 'invite', 'reset', 'remove', 'adopt']) {
+    assert.equal((await w.api(`admin/${action}`, { open: true, id: 'x' }, cookie)).status, 403);
+  }
+  assert.equal((await w.raw('/', { headers: { cookie: await w.admin() } })).body.includes('href="/verwaltung"'), true);
+  assert.equal((await w.play('keller', cookie)).t, 'denied', 'no public rounds');
+  assert.equal((await w.post('signin', { name: 'Anna', password: PASSWORD }, { origin: 'http://evil.example' })).status, 403);
+
+  // Somebody else cannot send in the name of a stream.
+  const other = await w.sign('signup', 'Kim');
+  const abort = new AbortController();
+  const stream = await fetch(`${w.base}/stream/keller~${code}`, { headers: { cookie }, signal: abort.signal });
+  const { value } = await stream.body.getReader().read();
+  const { stream: id } = JSON.parse(Buffer.from(value).toString().slice(6).split('\n')[0]);
+  const push = (as) => w.raw(`/send/${id}`, { method: 'POST', headers: { cookie: as } });
+  assert.deepEqual([(await push(cookie)).status, (await push(other)).status, (await push('')).status], [204, 400, 401]);
+  abort.abort();
+
+  const tries = [];
+  for (let i = 0; i < 25; i++) {
+    tries.push((await w.post('signin', { name: 'Anna', password: `falsch-${i}` })).status);
+  }
+  assert.equal(tries.at(-1), 429, 'guessing passwords is slowed down');
+});
+
+test('sessions: a running game ends together with the session, the friendship or the account', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3345 + Math.floor(Math.random() * 40));
+  const anna = await w.sign('signup', 'Anna');
+  const phone = await w.sign('signin', 'Anna');
+  const ben = await w.sign('signup', 'Ben');
+  const admin = await w.admin();
+  const code = await w.lobbyOf(anna, 'snake');
+  const room = `snake~${code}`;
+  await w.befriend(anna, ben, 'Ben');
+
+  let first = await w.play(room, phone);
+  await w.post('signout', {}, { cookie: phone });
+  assert.equal(await inTime(first.closed), true, 'signed out');
+  assert.equal((await w.play(room, phone)).t, 'closed', 'the old cookie is worthless');
+  first = await w.play(room, anna);
+
+  const benId = (await w.api('social', null, anna)).friends[0].id;
+  let guest = await w.play(room, ben);
+  assert.equal(guest.t, 'you');
+  assert.equal((await w.api('social', null, anna)).friends[0].status, 'game');
+  await w.api('social/kick', { code, id: benId }, anna);
+  assert.equal(await inTime(guest.closed), true, 'thrown out');
+  assert.equal((await w.play(room, ben)).t, 'denied');
+  await w.api('social/invite', { id: benId }, anna);
+  guest = await w.play(room, ben);
+  await w.api('social/unfriend', { id: benId }, anna);
+  assert.equal(await inTime(guest.closed), true, 'no longer friends');
+  assert.equal((await w.play(room, ben)).t, 'denied');
+  await w.befriend(anna, ben, 'Ben');
+
+  guest = await w.play(room, ben);
+  const { password } = await w.api('admin/reset', { id: benId }, admin);
+  assert.equal(await inTime(guest.closed), true, 'password reset');
+  assert.equal((await w.post('signin', { name: 'Ben', password: PASSWORD })).status, 401);
+  const again = w.cookieOf(await w.post('signin', { name: 'Ben', password }));
+  guest = await w.play(room, again);
+  assert.equal((await w.api('admin/remove', { id: benId }, admin)).status, 200);
+  assert.equal(await inTime(guest.closed), true, 'account deleted');
+  assert.equal((await w.api('social', null, anna)).friends.length, 0);
+  assert.equal((await w.raw('/', { headers: { cookie: again } })).status, 401);
+  assert.equal(first.socket.readyState, WebSocket.OPEN, 'everybody else plays on');
+  const self = (await w.api('admin', null, admin)).accounts.find((entry) => entry.admin).id;
+  assert.equal((await w.api('admin/remove', { id: self }, admin)).status, 400, 'the administrator cannot delete itself');
+  first.socket.close();
+});
+
+test('accounts and lobbies: progress, invitations, friends and saved games survive a restart', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3390 + Math.floor(Math.random() * 40), (folder) => {
+    writeFileSync(join(folder, 'keller.json'), JSON.stringify({ record: 3, profiles: [{ token: 'old', name: 'Erdnuss 27', gold: 321, kind: 'magier', forever: {} }] }));
+    writeFileSync(join(folder, 'tiefer.json'), JSON.stringify({}));
+  });
+  assert.match(w.output, /Name: {5}admin\n {3}Passwort: \S{8,}/);
+  assert.equal((await w.post('signup', { name: 'Jörg', password: 'kurz123' })).status, 400);
+  const created = await w.post('signup', { name: 'Jörg', password: PASSWORD });
+  assert.match(created.headers.getSetCookie().join(), /HttpOnly.*SameSite=Lax/i);
+  let cookie = w.cookieOf(created);
+  assert.match((await (await w.post('signup', { name: 'jörg', password: PASSWORD })).json()).code, /ALREADY/);
+
+  const code = await w.lobbyOf(cookie, 'keller');
+  const room = `keller~${code}`;
+  assert.equal((await w.visit(room, cookie, 'Erdnuss 27')).gold, 321, 'old progress moves to the account');
+  const second = await w.sign('signin', 'JÖRG');
+  assert.equal((await w.visit(room, second, 'Anderer')).gold, 321, 'other device, other player name');
+
+  // The administrator closes the registration; every invitation works exactly once.
+  const admin = await w.admin();
+  assert.equal((await w.api('admin/signup', { open: false }, admin)).status, 200);
+  assert.equal((await (await w.post('signup', { name: 'Kim', password: PASSWORD })).json()).code, 'INVITE_NEEDED');
+  await w.api('admin/invite', {}, admin);
+  const [ticket] = (await w.api('admin', null, admin)).invites;
+  assert.equal((await w.post('signup', { name: 'Jörg', password: PASSWORD, code: ticket })).status, 400, 'a failed attempt does not use up the code');
+  const both = await Promise.all(['Kim', 'Alex'].map((name) => w.post('signup', { name, password: PASSWORD, code: ` ${ticket.toLowerCase().slice(0, 5)}-${ticket.slice(5)}` })));
+  assert.deepEqual(both.map((response) => response.status).sort(), [200, 403]);
+  const kim = w.cookieOf(both.find((response) => response.status === 200));
+  const { name: kimName } = await w.api('account', null, kim);
+  assert.deepEqual((await w.api('admin', null, admin)).invites, [], 'a used code disappears');
+  assert.deepEqual((await w.api('social', null, admin)).news.map(({ kind, name, fresh }) => [kind, name, fresh]), [['joined', kimName, true]]);
+
+  await w.api('admin/signup', { open: true }, admin);
+  await w.api('admin/invite', {}, admin);
+  const [spare] = (await w.api('admin', null, admin)).invites;
+  await w.sign('signup', 'Lea', { code: spare });
+  assert.deepEqual((await w.api('admin', null, admin)).invites, [], 'also used up while the registration is open');
+
+  // Only confirmed friends get in.
+  assert.equal((await w.visit(room, kim)).t, 'denied');
+  assert.equal((await w.api('social/enter', { code }, kim)).status, 400);
+  assert.match((await w.api(`social?lobby=${code}`, null, kim)).lobby.error, /nicht offen/);
+  assert.deepEqual((await w.api('social/search', { name: 'jÖr' }, kim)).found.map(({ name, state }) => [name, state]), [['Jörg', '']]);
+  assert.equal((await w.api('social/friend', { name: 'JÖRG' }, kim)).status, 200);
+  assert.equal((await w.visit(room, kim)).t, 'denied', 'a request alone is not enough');
+  const { friends: [{ id: kimId, state }] } = await w.api('social', null, cookie);
+  assert.equal(state, 'asks');
+  const news = async (as) => (await w.api('social', null, as)).news.map(({ kind, fresh }) => [kind, fresh]);
+  assert.deepEqual(await news(cookie), [['asked', true]]);
+  await w.api('social/read', {}, cookie);
+  assert.deepEqual(await news(cookie), [['asked', false]]);
+  assert.equal((await w.api('social/accept', { id: kimId }, kim)).status, 400, 'nobody can confirm the own request');
+  assert.equal((await w.api('social/invite', { id: kimId }, cookie)).status, 400, 'no invitations for strangers');
+  assert.equal((await w.api('social/accept', { id: kimId }, cookie)).status, 200);
+  assert.deepEqual(await news(kim), [['accepted', true]]);
+  assert.equal((await w.visit(room, kim)).t, 'me');
+  await w.api('social/leave', { code }, kim);
+  await w.api('social/access', { code, access: 'invite' }, cookie);
+  assert.equal((await w.visit(room, kim)).t, 'denied', 'friends need an invitation now');
+  await w.api('social/invite', { id: kimId }, cookie);
+  assert.equal((await w.api('social', null, kim)).invitations[0].owner, 'Jörg');
+  assert.deepEqual(await news(kim), [['invited', true], ['accepted', true]]);
+  await w.api('social/read', { remove: true }, kim);
+  assert.deepEqual(await news(kim), []);
+  assert.equal((await w.visit(room, kim)).t, 'me');
+  for (const [action, data] of [['game', { game: 'snake' }], ['access', { access: 'friends' }], ['start', {}], ['kick', { id: kimId }]]) {
+    assert.equal((await w.api(`social/${action}`, { code, ...data }, kim)).status, 400, `${action} is only for the host`);
+  }
+
+  // Several saved games per game, and the gold counts in all of them.
+  const saves = async () => (await w.api(`social?lobby=${code}`, null, cookie)).lobby.saves;
+  const [old] = await saves();
+  assert.equal(old.people.split(', ').sort().join(), ['Jörg', kimName].sort().join());
+  assert.equal((await w.api('social/choose', { id: old.id }, kim)).status, 400);
+  assert.equal((await w.api('social/delete', { id: old.id }, kim)).status, 400);
+  assert.equal((await w.api('social/create', { game: 'keller', name: '  Mit   Kim ' }, cookie)).status, 200);
+  assert.deepEqual((await saves()).map(({ name, chosen }) => [name, chosen]), [['Spielstand 1', false], ['Mit Kim', true]]);
+  assert.equal((await w.api('social/create', { game: 'snake' }, cookie)).status, 400, 'nothing to save there');
+  assert.equal((await w.visit(room, cookie)).gold, 321);
+  const running = await w.play(room, cookie);
+  await w.api('social/choose', { id: old.id }, cookie);
+  assert.equal(running.socket.readyState, WebSocket.OPEN, 'choosing alone does not interrupt anybody');
+  await w.api('social/start', { code }, cookie);
+  assert.equal(await inTime(running.closed), true, 'starting another saved game moves everybody');
+  await w.visit(room, cookie);
+  const other = (await saves())[1].id;
+  await w.api('social/delete', { id: other }, cookie);
+  assert.equal((await saves()).length, 1);
+
+  // The old public round goes to one account.
+  assert.deepEqual((await w.api('admin', null, admin)).old, ['tiefer', 'keller']);
+  assert.equal((await w.api('admin/adopt', { id: kimId }, admin)).status, 200);
+  assert.deepEqual((await w.api('admin', null, admin)).old, []);
+  const kimLobby = await w.lobbyOf(kim, 'tiefer');
+  assert.equal((await w.api(`social?lobby=${kimLobby}`, null, kim)).lobby.saves[0].name, 'Alte gemeinsame Runde');
+
+  await wait(5500);
+  assert.ok(!existsSync(join(w.folder, `spielstand-${other}.json`)));
+  assert.ok(readdirSync(w.folder).some((name) => name.startsWith('spielstand-')));
+  await w.stop();
+  await w.start();
+  assert.ok(!w.output.includes('Passwort'), 'the password is shown only once');
+  assert.equal((await w.visit(room, cookie)).gold, 321, 'lobby and gold survive');
+  assert.equal((await saves())[0].id, old.id);
+  assert.equal((await w.post('password', { password: PASSWORD, next: 'test-pass-2' }, { cookie: second })).status, 200);
+  assert.equal((await w.post('signin', { name: 'Jörg', password: PASSWORD })).status, 401);
+  assert.equal((await w.visit(room, cookie)).t, 'closed', 'a new password ends the other sessions');
+  cookie = await w.sign('signin', 'Jörg', { password: 'test-pass-2' });
+  assert.equal((await w.visit(room, cookie)).gold, 321);
 });
 
 test('crypt: an unfinished run continues after a restart with the same cards', () => {

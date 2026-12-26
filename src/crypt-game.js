@@ -159,7 +159,7 @@ export class CryptGame extends Roster {
   /**
    * @param {any} [saved] - Result of an earlier `save()`; anything unusable is ignored.
    * @param {() => number} [random] - Random source in [0, 1), replaceable for tests.
-   * @param {CryptGame | null} [home] - For a lobby: the public game, whose gold and permanent upgrades also count here.
+   * @param {CryptGame | null} [home] - For a lobby: the game that keeps the gold and permanent upgrades of everybody, shared by all lobbies.
    */
   constructor(saved = null, random = Math.random, home = null) {
     super({ random, botNames: ['Azubi Kevin', 'Tante Erna', 'Hausgeist'], minimum: 2 });

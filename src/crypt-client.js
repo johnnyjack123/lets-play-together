@@ -2,14 +2,13 @@
  * Browser part of the dungeon crawler: steering, prediction, lighting and menus.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
  * @param {{CLASSES: any, CARDS: any, FOREVER: any, QUIRKS: any, DEALS: any}} rules - Texts and prices shared with the server.
  * @param {() => any} createCryptArt - Drawing functions for rooms and figures.
  */
-export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
+export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
@@ -46,7 +45,7 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     fields: { x: [0.12, 70], y: [0.12, 70], vx: [0.1, 900], vy: [0.1, 900] },
     jump: (a, b) => Math.hypot(a.x - b.x, a.y - b.y) > 190,
   });
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'keller',
     champion: '',
@@ -365,7 +364,9 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
     } else if (event.code === 'KeyE' && !event.repeat) {
       act('skill');
     } else if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
-      kit.send({ t: 'card', n: Number(event.code[5]) - 1 });
+      if (!$('offer').hidden) {
+        $('offerCards').children[Number(event.code[5]) - 1]?.click();
+      }
     }
   });
   addEventListener('keyup', (event) => keys.delete(event.code));
@@ -429,6 +430,9 @@ export function runCrypt(createKit, createQr, createNetcode, motion, { CLASSES, 
         return button;
       }));
     }
+    [...$('offerCards').children].forEach((button, n) => {
+      button.dataset.key = n + 1;
+    });
     $('reroll').hidden = !offer || me.dice < 1;
     text($('reroll'), `🎲 Andere Karten (${me.dice})`);
   }

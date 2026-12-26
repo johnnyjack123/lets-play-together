@@ -2,11 +2,10 @@
  * Browser part of the game: networking, input, sound and canvas rendering.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator for the join link.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
  */
-export function runClient(createQr, createNetcode, motion) {
+export function runClient(createNetcode, motion) {
   const TAU = Math.PI * 2;
   const TILT = 0.74;
   const BEAT = 60 / 124;
@@ -311,18 +310,22 @@ export function runClient(createQr, createNetcode, motion) {
           showBanner('Verbindung weg', 'Ich versuche es gleich noch mal');
         }
         setTimeout(connect, 1000);
+        checkSession();
       }
     };
   }
 
+  /** The server closes the connection when the session ends; then only signing in again helps. */
+  function checkSession() {
+    fetch('/account').then((response) => response.json()).then(({ name }) => {
+      if (!name) {
+        location.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
+      }
+    }).catch(() => {});
+  }
+
   function requestJoin() {
-    let token = store.get('sessionStorage', 'rs-token');
-    if (!token) {
-      // crypto.randomUUID() does not exist on plain http pages.
-      token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      store.set('sessionStorage', 'rs-token', token);
-    }
-    send({ t: 'join', name: $('name').value, token });
+    send({ t: 'join', name: $('name').value });
   }
 
   function receive(message) {
@@ -342,10 +345,7 @@ export function runClient(createQr, createNetcode, motion) {
         location.reload();
       }
       build = message.build;
-      if (message.lobby) {
-        $('lobby').textContent = `Lobby von ${message.lobby.owner}, ${message.lobby.access === 'link' ? 'offen für alle mit dem Link' : 'nur für Freunde'}`;
-      }
-      showLink(message.urls);
+      $('lobby').textContent = `Lobby von ${message.lobby}`;
     } else if (message.t === 'you') {
       myId = message.id;
       $('join').hidden = true;
@@ -357,7 +357,7 @@ export function runClient(createQr, createNetcode, motion) {
       kicked = true;
       wantsToPlay = false;
       $('go').disabled = true;
-      $('status').textContent = message.guest ? `${message.text} Melde dich an, falls du dazugehörst.` : message.text;
+      $('status').textContent = message.text;
       $('join').hidden = false;
       $('hud').hidden = true;
     } else if (message.t === 'full' || message.t === 'bye') {
@@ -369,30 +369,6 @@ export function runClient(createQr, createNetcode, motion) {
         ? 'Du spielst schon in einem anderen Tab. Zum Übernehmen Seite neu laden.'
         : 'Die Platte ist voll (16 Leute). Versuch es gleich noch mal.';
     }
-  }
-
-  function showLink(urls) {
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    const url = (local && urls.length > 0 ? urls[0] : location.origin) + pagePath;
-    $('url').textContent = url;
-    const grid = createQr(url);
-    const target = $('qr');
-    if (!grid) {
-      target.hidden = true;
-      return;
-    }
-    const quiet = 4;
-    const scale = 8;
-    target.width = target.height = (grid.length + quiet * 2) * scale;
-    const g = target.getContext('2d');
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, target.width, target.height);
-    g.fillStyle = '#0b0820';
-    grid.forEach((row, y) => row.forEach((dark, x) => {
-      if (dark) {
-        g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
-      }
-    }));
   }
 
   /* ---------- HUD ---------- */
@@ -687,11 +663,6 @@ export function runClient(createQr, createNetcode, motion) {
 
   $('name').value = store.get('localStorage', 'rs-name') || pick(NAMES);
   fetch('/account').then((response) => response.json()).then(({ name }) => {
-    const link = $('account');
-    link.textContent = name ? `Angemeldet: ${name}` : 'Anmelden, damit dein Fortschritt bleibt';
-    link.href = `/konto?zu=${encodeURIComponent(pagePath)}`;
-    $('friends').href = '/freunde?spiel=rausschmiss';
-    link.hidden = false;
     if (name && !store.get('localStorage', 'rs-name')) {
       $('name').value = name;
     }

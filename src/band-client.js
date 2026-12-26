@@ -2,10 +2,9 @@
  * Browser part of the music game: synthesizer, step grid, soundboard and stage show.
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
- * @param {(createQr: any, options: any) => any} createKit - Shared browser toolkit.
- * @param {(text: string) => boolean[][] | null} createQr - QR code generator.
+ * @param {(options: any) => any} createKit - Shared browser toolkit.
  */
-export function runBand(createKit, createQr) {
+export function runBand(createKit) {
   const TAU = Math.PI * 2;
   const STEPS = 16;
   const TRACKS = {
@@ -70,7 +69,7 @@ export function runBand(createKit, createQr) {
       renderHud();
     },
   };
-  const kit = createKit(createQr, {
+  const kit = createKit({
     net,
     room: 'kapelle',
     champion: '',

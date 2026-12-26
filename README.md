@@ -1,8 +1,8 @@
 # Spieleabend
 
-Eine Sammlung von Browserspielen für 1 bis 16 Leute im selben Netzwerk. Braucht Node.js ab Version 24.
+Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konten, Freundschaften und Lobbys. Braucht Node.js ab Version 24.
 
-**Starten:** `start.bat` doppelklicken oder `npm ci` und dann `node server.js`. Alle öffnen die angezeigte Adresse oder scannen den QR-Code. Anderer Port: Umgebungsvariable `PORT` setzen.
+**Starten:** `start.bat` doppelklicken oder `npm ci` und dann `node server.js`. Alle öffnen die angezeigte Adresse und melden sich an. Anderer Port: Umgebungsvariable `PORT` setzen.
 
 | Spiel | Worum es geht | Handy | PC |
 |---|---|---|---|
@@ -11,7 +11,7 @@ Eine Sammlung von Browserspielen für 1 bis 16 Leute im selben Netzwerk. Braucht
 | SCHRÄGLAGE | 3D-Rennen, 3 Strecken pro Pokal | kippen = lenken, rechts tippen = Item, links halten = Bremse | A/D, S, Leertaste |
 | TIEFER | Alle graben zusammen ein endloses Loch, mit Skilltree und Bossen | Block antippen, leuchtende Stellen treffen | Klick oder Leertaste, T = Skilltree |
 | HÖHER | Luftschiff zum Mond: 4 Stationen, 12 Etappen, gemeinsame knappe Kasse | je Station tippen | Maus, 1 bis 4 = Station |
-| KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades | Daumen = laufen, rechts Fähigkeit und Rolle | WASD, E, Leertaste |
+| KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades | Daumen = laufen, rechts Fähigkeit und Rolle | WASD, E = Fähigkeit, Leertaste = Rolle, 1 bis 4 = Karte, R = neu mischen |
 | KRACHKAPELLE | Gemeinsamer Loop aus fünf Instrumenten, Soundboard und Publikumswünsche | Felder antippen oder ziehen | Maus, 1 bis 0 = Soundboard |
 
 **Kippen zum Lenken:** Handys geben den Bewegungssensor nur über HTTPS frei. Der Server bietet das auf Port 3443 mit einem selbst erzeugten Zertifikat an, deshalb kommt einmal pro Serverstart eine Browserwarnung.
@@ -20,13 +20,15 @@ Eine Sammlung von Browserspielen für 1 bis 16 Leute im selben Netzwerk. Braucht
 
 **Es ruckelt?** Unten links steht die reine Netzwerkzeit zwischen Gerät und Server-PC. Dauerhaft über 30 ms: Server-PC per Kabel anschließen, sonst PC und Handys ins 5-GHz-WLAN bringen.
 
-**Konten:** Oben auf der Startseite anmelden, dann gehört der Fortschritt zum Konto und ist auf jedem Gerät da. Ohne Konto wirst du nur am Namen wiedererkannt. Wer schon gespielt hat, tritt nach dem Anmelden einmal mit dem bisherigen Spielernamen bei, dann wandert der alte Fortschritt ins Konto. Technik: [Better Auth](https://better-auth.com) mit SQLite. Passwort vergessen: `node tools/reset-password.js "Name"` (im Container: `docker exec -u node spieleabend node tools/reset-password.js "Name"`).
+**Konten:** Ohne Anmeldung gibt es nur den Login, der Server gibt sonst nichts heraus. Der Fortschritt gehört zum Konto und ist auf jedem Gerät da. Wer früher ohne Konto gespielt hat, tritt einmal mit dem bisherigen Spielernamen bei, dann wandert der alte Fortschritt ins Konto. Technik: [Better Auth](https://better-auth.com) mit SQLite. Passwort vergessen: Der Admin vergibt ein neues, oder `node tools/reset-password.js "Name"` (im Container: `docker exec -u node spieleabend node tools/reset-password.js "Name"`).
 
-**Admin:** Beim allerersten Start legt der Server das Konto `admin` an und schreibt das Passwort einmalig in die Ausgabe (im Container: `docker logs spieleabend`). Unter `/konto` kann der Admin die Registrierung öffnen und schließen und Einladungscodes erzeugen, die für genau ein Konto gelten. Passwort verpasst: siehe oben, mit dem Namen `admin`.
+**Admin:** Beim allerersten Start legt der Server das Konto `admin` an und schreibt das Passwort einmalig in die Ausgabe (im Container: `docker logs spieleabend`). Unter „Verwaltung“ kann der Admin die Registrierung öffnen und schließen, Einladungscodes für je ein Konto erzeugen, Passwörter neu setzen, Konten abmelden und löschen. Solange die Registrierung offen ist, kann sich jeder ein Konto anlegen, der die Adresse kennt.
 
-**Freunde und Lobbys:** Unter `/freunde` Leute über ihren Kontonamen anfragen, sehen, wer gerade spielt, und Lobbys aufmachen: eigene Runden neben der öffentlichen, nur für Freunde oder für alle mit dem Link. Jede Lobby hat ihren eigenen Spielstand, nur Gold und dauerhafte Upgrades aus KELLERKINDER gelten überall.
+**Freunde und Lobbys:** Im Freundemenü sucht man Konten, schickt Anfragen und sieht, wer online ist oder spielt. Jeder hat eine eigene Lobby: Freunde einladen, Spiel wählen, starten, alle kommen mit. In eine Lobby kommen nur Freunde des Gastgebers, auf Wunsch nur mit Einladung.
 
-**Spielstände:** liegen im Ordner `save`: eine Datei pro Spiel und Lobby, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
+**Mehrere Spielstände:** TIEFER, HÖHER, KRACHKAPELLE und KELLERKINDER haben pro Gastgeber bis zu 12 benannte Spielstände, zum Beispiel einen je Gruppe. Gold und dauerhafte Upgrades aus KELLERKINDER gehören zum Konto und gelten in allen.
+
+**Spielstände:** liegen im Ordner `save`: `spielstand-….json` je Spielstand, `keller.json` mit Gold und Upgrades, `accounts.db` mit Konten, Freunden und Lobbys und `account-key.json` mit dem Schlüssel für die Anmeldungen. Der Ordner enthält Passwort-Hashes und gehört nicht ins Repository.
 
 ## Auf dem Server mit Docker
 
@@ -46,3 +48,5 @@ Update: `docker compose pull && docker compose up -d`
 **Eigene Domain mit HTTPS:** Reverse Proxy auf Port 3000 zeigen lassen, WebSockets erlauben, den Host-Header durchreichen (Caddy macht beides von selbst) und in der `docker-compose.yml` `PUBLIC_URL` und `TRUST_PROXY: "on"` setzen. Dann funktioniert auch das Lenken per Kippen ohne Zertifikatswarnung.
 
 **Tests:** `npm test`
+
+**Weiterentwickeln:** Eine genaue Beschreibung der KRACHKAPELLE steht in [docs/krachkapelle.md](docs/krachkapelle.md).

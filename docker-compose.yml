@@ -12,10 +12,10 @@ services:
       # All progress and accounts. Back up this folder.
       - ./save:/data
     environment:
-      # Address the players open, for example https://spiele.example.org
+      # Address the players open, for example https://spiele.example.org. Only shown in the logs.
       PUBLIC_URL: ""
       # "on" behind a reverse proxy that sets X-Forwarded-For and X-Forwarded-Proto.
       TRUST_PROXY: "off"
       # Only for the very first start: "off" begins with closed registration.
-      # Afterwards the administrator decides on the page /konto.
+      # Afterwards the administrator decides on the page /verwaltung.
       SIGNUP: "on"
