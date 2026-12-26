@@ -8,15 +8,17 @@
  * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number}} listenTo - Finds tempo and key of a file.
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs.
  */
-export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips, sheet, deckLights, createLightShow) {
+export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips, sheet, deckLights, createLightShow, createLampBoard) {
   const TAU = Math.PI * 2;
   const { SONGS, SECTIONS, BAR, SECTION, TEMPO } = recipes;
   const follow = deckHarmony(recipes);
   const TOTAL = SECTION * SECTIONS.length;
   const DECK_COLORS = ['#ff9b3a', '#39e0c8'];
   const STEMS = [[1, 'Beat'], [2, 'Bass'], [4, 'Akkorde'], [8, 'Melodie']];
-  const VOICES = ['⚡ Synth', '🪵 Marimba', '🎹 Piano', '✨ Arpeggio', '🎈 Helium', '🐸 Wobbel'];
-  const VOICE_COLORS = ['#ff7ad9', '#ffb35a', '#ffe27a', '#8df0b0', '#8fd3ff', '#b79bff'];
+  const VOICES = ['⚡ Synth', '🪵 Marimba', '🎹 Piano', '✨ Arpeggio', '🎈 Helium', '🐸 Wobbel', '🥁 Drums'];
+  const DRUMS = 6;
+  const DRUM_NAMES = ['Kick', 'Snare', 'Clap', 'Hi-Hat', 'Offen', 'Tom tief', 'Tom hoch', 'Rim', 'Conga', 'Becken'];
+  const VOICE_COLORS = ['#ff7ad9', '#ffb35a', '#ffe27a', '#8df0b0', '#8fd3ff', '#b79bff', '#ff8a7a'];
   const PLACES = ['Dachkante', 'WG-Party', 'Ganzes Treppenhaus', 'Innenhof', 'Ganze Straße', 'Wohngebiet', 'Flughafen meckert', 'Aus dem All sichtbar'];
   const SKIES = [['#1a1147', '#6b2f7a'], ['#15124a', '#8a3568'], ['#101a52', '#a03f78'], ['#0d2350', '#7a3fa8'], ['#240f4d', '#d0507a'], ['#2a0d45', '#ff6a5a'], ['#071b3f', '#2fa3a0'], ['#04030f', '#3b2a8f']];
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
@@ -58,13 +60,19 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     },
   };
   let stats = null;
+  let lights = null;
+  let lampBoard = null;
   const kit = createKit({
     net,
     room: 'platten',
     champion: '',
     names: ['DJ Aufzug', 'MC Müllraum', 'Platten-Paul', 'Bass-Tian', 'DJ Klingelstreich', 'Beate Beat', 'Knöpfchen-Dreher', 'DJ Etagenklo'],
-    onMessage: (message) => stats?.onMessage(message),
+    onMessage(message) {
+      stats?.onMessage(message);
+      lights?.onMessage(message);
+    },
     onInfo() {
+      lampBoard?.refresh();
       renderDesk();
       fetchFiles();
     },
@@ -134,7 +142,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
 
   // Steady traffic measures the clock and keeps the radio of phones awake.
   setInterval(() => {
-    if (kit.myId) {
+    if (kit.myId || lights.shown()) {
       kit.send({ t: 'i', x: 0, y: 0, n: Math.round(performance.now()) });
     }
   }, 400);
@@ -270,8 +278,9 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       return;
     }
     lift(source);
-    const n = Math.min(19, tone + octave * 5);
-    if ([...down.values()].some((held) => held.n === n)) {
+    // Drums have one sound per key and no higher octave.
+    const n = voice === DRUMS ? tone : Math.min(19, tone + octave * 5);
+    if ([...down.values()].some((held) => held.n === n && held.k === voice)) {
       return;
     }
     down.set(source, { tone, n, k: voice });
@@ -505,9 +514,11 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   function renderVoices() {
     voices.forEach((button, index) => pressed(button, index === voice));
     $('tones').style.setProperty('--c', VOICE_COLORS[voice]);
+    tones.forEach((node, tone) => text(node.lastChild, voice === DRUMS ? DRUM_NAMES[tone] : ''));
   }
   const tones = 'ASDFGHJKLÖ'.split('').map((letter, tone) => {
-    const node = kit.element('div', kit.touch ? '♪' : letter);
+    const node = kit.element('div', '');
+    node.append(kit.element('b', kit.touch ? '♪' : letter), kit.element('small', ''));
     node.dataset.tone = tone;
     $('tones').append(node);
     return node;
@@ -566,8 +577,9 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     marks.push({ type, at: position(), value, color });
     marks.splice(0, marks.length - 12);
   }
-  const lights = createLightShow(kit, deckLights(follow, recipes), () => {
-    if (!kit.myId || !kit.info.decks || offset === null) {
+  lampBoard = createLampBoard(kit);
+  lights = createLightShow(kit, deckLights(follow, recipes), lampBoard, () => {
+    if (!kit.info.decks || offset === null) {
       return null;
     }
     const now = position();
@@ -1366,6 +1378,11 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     } else {
       spectrum.fill(0);
     }
+    if (lights.shown()) {
+      // Nothing else is visible, and a lamp has to last the whole evening.
+      lights.draw();
+      return;
+    }
     if (!kit.info.decks) {
       ctx.fillStyle = '#120a2e';
       ctx.fillRect(0, 0, innerWidth, innerHeight);
@@ -1375,7 +1392,6 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       moveByKeys(dt);
       renderRecording(now);
       chords.draw(now);
-      lights.draw();
       drawWaves(now);
       drawDisc(0, now);
       drawDisc(1, now);

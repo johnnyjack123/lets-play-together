@@ -23,6 +23,7 @@ import { createBand } from './src/band-sound.js';
 import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
 import { createChords, deckHarmony } from './src/deck-chords.js';
+import { createLampBoard } from './src/deck-lamps.js';
 import { createLightShow, deckLights } from './src/deck-lights.js';
 import { drumNotes } from './src/drum-notes.js';
 import { listenTo } from './src/deck-ears.js';
@@ -95,7 +96,7 @@ const routes = {
   '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips}, (${drumNotes})());\n`],
   '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
-  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips}, (${drumNotes})(), ${deckLights}, ${createLightShow});\n`],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips}, (${drumNotes})(), ${deckLights}, ${createLightShow}, ${createLampBoard});\n`],
   // Players download this helper and run it at home next to their lamps.
   '/platten/wled-relay.mjs': [javascript, readFileSync(new URL('tools/wled-relay.mjs', import.meta.url), 'utf8')],
   '/hoeher': [html, skyPage],
@@ -244,8 +245,9 @@ function handleMessage(client, text) {
   if (message === null || typeof message !== 'object') {
     return;
   }
-  if (message.t === 'join' && !client.playerId) {
-    if (!admit(client)) {
+  if (message.t === 'join' && !client.playerId && !client.lampId) {
+    const lobby = admit(client);
+    if (!lobby) {
       return;
     }
     const token = `user:${client.account}`;
@@ -258,7 +260,7 @@ function handleMessage(client, text) {
         other.connection.close();
       }
     }
-    const player = game.addPlayer(message.name ?? '', { token });
+    const player = game.addPlayer(message.name ?? '', { token, host: lobby.owner === client.account });
     if (!player) {
       client.connection.send(JSON.stringify({ t: 'full' }));
       return;
@@ -268,6 +270,20 @@ function handleMessage(client, text) {
       social.notePlayer(client.room.save, client.account);
     }
     client.connection.send(JSON.stringify({ t: 'you', id: player.id }));
+  } else if (message.t === 'lamp' && game.addLamp && !client.lampId) {
+    if (!admit(client)) {
+      return;
+    }
+    // A lamp is no player, so the same account can play on another device at the same time.
+    game.removePlayer(client.playerId);
+    client.playerId = 0;
+    client.lampId = game.addLamp(message.key, message.name);
+    client.connection.send(JSON.stringify({ t: 'lamp', id: client.lampId }));
+  } else if (client.lampId) {
+    // Lamps only need the clock.
+    if (message.t === 'i' && Number.isFinite(message.n)) {
+      client.ack = { sent: message.n, at: performance.now() };
+    }
   } else if (client.playerId) {
     if (message.t === 'i') {
       game.setInput(client.playerId, message.x, message.y);
@@ -373,9 +389,11 @@ function dismiss(client) {
   client.room.clients.delete(client);
   client.room.game.removePlayer(client.playerId);
   client.playerId = 0;
+  client.room.game.removeLamp?.(client.lampId);
+  client.lampId = 0;
 }
 
-const createClient = (room, account, req) => ({ room, gone: false, account: account.id, cookie: req.headers.cookie, playerId: 0, connection: null, needsSync: true, ack: null });
+const createClient = (room, account, req) => ({ room, gone: false, account: account.id, cookie: req.headers.cookie, playerId: 0, lampId: 0, connection: null, needsSync: true, ack: null });
 
 /**
  * Opens a server-sent event stream. Some phones refuse WebSockets with a self-signed certificate.

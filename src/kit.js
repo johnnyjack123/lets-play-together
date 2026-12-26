@@ -132,6 +132,12 @@ export function createKit(options) {
     }).catch(() => {});
   }
 
+  /** Stops being a player but stays connected, for devices that only show something. */
+  kit.stepBack = () => {
+    wantsToPlay = false;
+    kit.myId = 0;
+  };
+
   function requestJoin() {
     kit.send({ t: 'join', name: $('name').value });
   }
