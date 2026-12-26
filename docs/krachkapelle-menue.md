@@ -1,6 +1,6 @@
 # KRACHKAPELLE: Menüplan
 
-Stand: Version 2.5.0. Hier steht, was wo bedient wird und warum. Wer etwas ergänzt, prüft zuerst diesen Plan und passt ihn an.
+Stand: Version 2.6.0. Hier steht, was wo bedient wird und warum. Wer etwas ergänzt, prüft zuerst diesen Plan und passt ihn an.
 
 ## 1. Wer bedient das, und wofür?
 
@@ -33,7 +33,7 @@ Ab 1100 px Breite steht der Mischer dauerhaft links und ist zugleich die Instrum
 |---|---|
 | Instrument (5 ×) | Raster; 🎲 Neu, Variieren, weniger, mehr, Kurve, Stumm, 1–8 / 9–16, ◀ ▶ verschieben, Spurtempo, Leeren |
 | ↳ Kurve | unter dem Raster: Form, Rhythmus, Welle, Verlauf, 🎲 Zufallskurve; beim Beat zusätzlich die Regeln für 🎲 Neu |
-| Akkorde | Akkordfolge, „Tabs anzeigen“ mit Griffbildern je Instrument direkt darunter (nur für einen selbst, im Browser gespeichert), Akkord weg, Akkordwahl mit Empfehlung, Akkordart, fertige Folgen, 🎲 Neu, Tonart, Dur/Moll, Takte je Akkord |
+| Akkorde | Akkordfolge, „Tabs anzeigen“ mit Griffbildern je Instrument direkt darunter (nur für einen selbst, im Browser gespeichert), Taktleiste am unteren Rand mit Schlägen und nächstem Akkord, Akkord weg, Akkordwahl mit Empfehlung, Akkordart, fertige Folgen, 🎲 Neu, Tonart, Dur/Moll, Takte je Akkord |
 | Klang | Stil, eigene Stile speichern und löschen, 🎲 Neu, Tempo, Swing, Echo, Hall, Klangfarben und Filter |
 | Mischer | je Spur: Mini-Raster zum Hineinzeichnen, Stumm, Solo, Schutz, Lautstärke; 🎲 Alles, Solo aus |
 | Song | Ablauf aus Teilen, Teil oder Song abspielen, Teil löschen, WAV, Link zum Changelog |
