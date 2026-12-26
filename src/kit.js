@@ -196,7 +196,7 @@ export function createKit(options) {
       $('join').hidden = false;
       $('hud').hidden = true;
       $('status').textContent = kicked
-        ? 'Du spielst schon in einem anderen Tab. Zum Übernehmen Seite neu laden.'
+        ? message.text ?? 'Du spielst schon in einem anderen Tab. Zum Übernehmen Seite neu laden.'
         : 'Alles voll (16 Leute). Versuch es gleich noch mal.';
     }
     options.onMessage?.(message);
@@ -387,9 +387,12 @@ export function createKit(options) {
 
   $('name').value = store.get('localStorage', 'rs-name') || pick(options.names);
   fetch('/account').then((response) => response.json()).then(({ name }) => {
-    if (name && !store.get('localStorage', 'rs-name')) {
+    const before = store.get('localStorage', 'rs-account');
+    if (name && (!store.get('localStorage', 'rs-name') || (before && before !== name))) {
+      // Somebody else has signed in on this device and should not play under the old name.
       $('name').value = name;
     }
+    store.set('localStorage', 'rs-account', name);
   }).catch(() => {});
   $('joinForm').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -404,7 +407,8 @@ export function createKit(options) {
     $('botButton').blur();
   });
   const showSound = () => {
-    $('soundButton').textContent = audio.on ? 'Ton an' : 'Ton aus';
+    $('soundButton').textContent = audio.on ? '🔊' : '🔇';
+    $('soundButton').ariaLabel = $('soundButton').title = audio.on ? 'Ton ist an' : 'Ton ist aus';
   };
   showSound();
   $('soundButton').addEventListener('click', () => {

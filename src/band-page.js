@@ -8,7 +8,7 @@ export const bandPage = gamePage({
   shadow: '#0b6b70',
   tag: 'Ihr seid die Band. Das Publikum hat Wünsche. Viele.',
   button: 'Auf die Bühne',
-  help: 'Felder antippen = Töne setzen, alle hören denselben Loop<br>Tipp: PC an die Boxen, Handys auf „Ton aus“',
+  help: 'Felder antippen = Töne setzen, alle hören denselben Loop<br>Tipp: PC an die Boxen, Handys auf 🔇',
   css: `:root { --night: #0c0a1f; --card: rgba(19, 15, 48, .9); }
 h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #go { color: #042a2b; }

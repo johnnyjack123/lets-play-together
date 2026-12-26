@@ -2,15 +2,14 @@
  * Page of a lobby: people, choice of game and saved game, common start. Runs in the browser after `runSocial`.
  */
 export function runLobby() {
-  const { element, button, link, sure, person, statusText, post, act, invite, openPanel, onData } = window.social;
+  const { element, button, link, sure, person, statusText, post, act, refresh, invite, openPanel, onData } = window.social;
   const $ = (id) => document.getElementById(id);
   const query = new URLSearchParams(location.search);
   const code = query.get('lobby');
-  const REMEMBER = 'lobby';
 
-  /** The own lobby always exists; a game from the menu is chosen in there right away. */
+  /** Back to where the friends are, otherwise to the own lobby. A game from the menu is always chosen in the own one. */
   async function goHome() {
-    const result = await post('own', { game: query.get('spiel') ?? '' });
+    const result = query.has('spiel') ? await post('own', { game: query.get('spiel') }) : await post('home');
     if (result.link) {
       location.replace(result.link);
     } else {
@@ -19,22 +18,17 @@ export function runLobby() {
   }
 
   if (!code) {
-    const last = query.has('spiel') ? null : sessionStorage.getItem(REMEMBER);
-    if (last) {
-      location.replace(`/lobby?lobby=${encodeURIComponent(last)}`);
-    } else {
-      goHome();
-    }
+    goHome();
     return;
   }
 
   let round = null;
   let current = null;
+  let entered = false;
 
-  function closed(text) {
-    sessionStorage.removeItem(REMEMBER);
+  function closed(text, ...tools) {
     $('open').hidden = true;
-    $('problem').replaceChildren(element('p', text), button('Zu meiner Lobby', '', goHome));
+    $('problem').replaceChildren(element('p', text), ...tools, button('Zur Lobby', '', goHome));
   }
 
   async function run(action, body) {
@@ -95,7 +89,12 @@ export function runLobby() {
       closed(lobby.error);
       return;
     }
-    sessionStorage.setItem(REMEMBER, code);
+    if (!lobby.inside) {
+      if (entered) {
+        closed('Du bist inzwischen in einer anderen Lobby.', button('Wieder hierher', 'second', () => location.reload()));
+      }
+      return;
+    }
     round ??= lobby.round;
     if (lobby.round > round) {
       // The host has started, so everybody who waits here follows.
@@ -148,8 +147,11 @@ export function runLobby() {
   $('findFriends').addEventListener('click', openPanel);
   $('leave').addEventListener('click', async () => {
     await post('leave', { code });
-    sessionStorage.removeItem(REMEMBER);
     goHome();
   });
-  act('enter', { code });
+  // Entering counts from the moment the new state is there; until then an older answer may still arrive.
+  post('enter', { code }).then(async () => {
+    await refresh(true);
+    entered = true;
+  });
 }

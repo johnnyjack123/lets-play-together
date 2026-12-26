@@ -11,6 +11,8 @@ export function runSocial() {
     YOURSELF: 'Mit dir selbst bist du hoffentlich schon befreundet.',
     TOO_MANY: 'Mehr Freunde passen nicht auf die Liste.',
     TOO_MANY_SAVES: 'Mehr als 12 Spielstände pro Spiel gehen nicht. Lösch erst einen.',
+    TOO_FAST: 'Nicht so schnell, gleich geht es weiter.',
+    ELSEWHERE: 'Du bist gerade in einer anderen Lobby.',
     CLOSED: 'Diese Lobby ist für dich nicht offen.',
   };
   const listeners = [];
@@ -275,6 +277,182 @@ export function runSocial() {
     toasts.replaceChildren(...list);
   }
 
+  /* ---------- Chat ---------- */
+
+  /** Chat of the lobby: a part of the lobby page, a small window above the games. */
+  function createChat() {
+    const QUICK = ['👍 Ja!', '👎 Nee', '😂', 'Nice!', 'Hilfe!', 'Kommt her!', 'Wartet kurz', 'Nochmal!'];
+    const slot = document.getElementById('chat');
+    const tools = document.getElementById('tools');
+    if (!code || (!slot && !tools)) {
+      return { show() {} };
+    }
+    const known = new Set();
+    let loaded = false;
+    let unread = 0;
+    let line = null;
+    const box = element('div', '', slot ? 'chat' : 'chat over');
+    const log = element('div', '', 'log');
+    log.role = 'log';
+    log.tabIndex = 0;
+    log.ariaLabel = 'Nachrichten';
+    log.append(element('p', 'Noch keine Nachrichten.', 'none'));
+    const quick = element('div', '', 'quick');
+    const note = element('div', '', 'message');
+    note.role = 'status';
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    Object.assign(input, { maxLength: 200, placeholder: 'Nachricht an alle', autocomplete: 'off', enterKeyHint: 'send', ariaLabel: 'Nachricht an alle in der Lobby' });
+    form.append(input, element('button', 'Senden'));
+    quick.append(...QUICK.map((text, index) => {
+      const node = element('button', text);
+      node.type = 'button';
+      node.dataset.quick = index + 1;
+      node.addEventListener('click', () => {
+        node.blur();
+        send(text);
+        toggle(false);
+      });
+      return node;
+    }));
+    box.append(log, quick, form, note);
+    const says = element('div', '', 'says');
+    document.body.append(says);
+
+    async function send(text) {
+      const result = await post('say', { code, text });
+      note.textContent = result.error;
+      if (result.error && !slot) {
+        bubble('', result.error);
+      }
+      if (line?.readyState !== WebSocket.OPEN) {
+        refresh(true);
+      }
+      return !result.error;
+    }
+
+    function entry({ name, text }) {
+      const node = element('p', '');
+      node.append(...(name ? [element('strong', `${name}: `)] : []), text);
+      return node;
+    }
+
+    function bubble(name, text) {
+      const node = entry({ name, text });
+      says.append(node);
+      while (says.children.length > 3) {
+        says.firstChild.remove();
+      }
+      setTimeout(() => node.remove(), 6000);
+    }
+
+    /** Adds messages that are not there yet; they can arrive twice, by the connection and by the regular updates. */
+    function show(messages, live = true) {
+      for (const message of messages.filter(({ id }) => !known.has(id))) {
+        known.add(message.id);
+        const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+        log.querySelector('.none')?.remove();
+        log.append(entry(message));
+        if (atEnd) {
+          log.scrollTop = log.scrollHeight;
+        }
+        if (live && !slot && box.hidden) {
+          bubble(message.name, message.text);
+          unread += message.who === data?.id ? 0 : 1;
+        }
+      }
+      showUnread();
+    }
+
+    function showUnread() {
+      badge('#chatButton', unread);
+    }
+
+    function toggle(open) {
+      if (slot) {
+        return;
+      }
+      box.hidden = !open;
+      if (open) {
+        unread = 0;
+        showUnread();
+        log.scrollTop = log.scrollHeight;
+      } else {
+        input.blur();
+      }
+    }
+
+    function listen() {
+      line = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/chat~${encodeURIComponent(code)}`);
+      line.onmessage = (event) => show([JSON.parse(event.data)]);
+      // Without a connection the regular updates still bring the messages, only later.
+      line.onclose = () => setTimeout(listen, 5000);
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) {
+        return;
+      }
+      input.value = '';
+      if (await send(text)) {
+        toggle(false);
+      } else {
+        input.value ||= text;
+      }
+    });
+    if (slot) {
+      slot.append(box);
+    } else {
+      box.hidden = true;
+      document.body.append(box);
+      const opener = element('button', '💬', 'tool');
+      opener.id = 'chatButton';
+      opener.ariaLabel = opener.title = 'Chat (Taste C)';
+      opener.addEventListener('click', () => {
+        toggle(box.hidden);
+        opener.blur();
+      });
+      tools.prepend(opener);
+      // Before the games, because they use the same keys.
+      addEventListener('keydown', (event) => {
+        const typing = event.target instanceof HTMLInputElement;
+        if (event.ctrlKey || event.metaKey || event.altKey || (typing && event.target !== input)) {
+          return;
+        }
+        if (typing) {
+          event.stopImmediatePropagation();
+          if (event.code === 'Escape') {
+            toggle(false);
+          }
+          return;
+        }
+        const choice = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
+        if (event.code === 'KeyC' && !event.repeat) {
+          toggle(box.hidden);
+        } else if (!box.hidden && event.code === 'Escape') {
+          toggle(false);
+        } else if (!box.hidden && event.code === 'Enter') {
+          input.focus();
+        } else if (!box.hidden && choice) {
+          quick.children[choice[1] - 1].click();
+        } else {
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+    }
+    listen();
+    return {
+      show(messages) {
+        show(messages, loaded);
+        loaded = true;
+      },
+    };
+  }
+
   /* ---------- Updates ---------- */
 
   function badge(selector, count) {
@@ -298,7 +476,13 @@ export function runSocial() {
       if (text === last && !force) {
         return;
       }
-      data = JSON.parse(text);
+      const next = JSON.parse(text);
+      if (data && data.id !== next.id) {
+        // Somebody else signed in with this browser, so this page belongs to the wrong account.
+        location.href = '/';
+        return;
+      }
+      data = next;
     } catch {
       // The server is restarting; the next attempt follows anyway.
       return;
@@ -311,6 +495,7 @@ export function runSocial() {
     }
     renderToasts();
     renderNews();
+    chat.show(data.lobby?.chat ?? []);
     badge('[data-friends]', data.friends.filter(({ state }) => state === 'asks').length);
     badge('[data-news]', data.news.filter(({ fresh }) => fresh).length);
     if (document.getElementById('account')) {
@@ -335,6 +520,8 @@ export function runSocial() {
   if (location.hash === '#freunde') {
     openPanel();
   }
+
+  const chat = createChat();
 
   window.social = {
     element, button, link, sure, person, statusText, post, act, refresh, invite, openPanel,

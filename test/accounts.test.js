@@ -336,6 +336,92 @@ test('accounts and lobbies: progress, invitations, friends and saved games survi
   assert.equal((await w.visit(room, cookie)).gold, 321);
 });
 
+test('lobbies: groups never mix, and the chat stays inside', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3440 + Math.floor(Math.random() * 40));
+  const [anna, ben, cleo, dora] = await Promise.all(['Anna', 'Ben', 'Cleo', 'Dora'].map((name) => w.sign('signup', name)));
+  const befriend = async (a, b, name) => {
+    await w.api('social/friend', { name }, a);
+    const { friends } = await w.api('social', null, b);
+    await w.api('social/accept', { id: friends.find(({ state }) => state === 'asks').id }, b);
+  };
+  await befriend(anna, ben, 'Ben');
+  await befriend(cleo, dora, 'Dora');
+  await befriend(ben, cleo, 'Cleo');
+  const first = await w.lobbyOf(anna, 'snake');
+  const second = await w.lobbyOf(cleo, 'snake');
+  const view = async (code, as) => (await w.api(`social?lobby=${code}`, null, as)).lobby;
+
+  // Both groups play the same game at the same time, one after the other all seven.
+  const listen = (path, cookie, name) => new Promise((done) => {
+    const socket = new WebSocket(`ws://localhost:${w.port}/${path}`, { headers: { cookie } });
+    const seen = { socket, names: [], bye: '' };
+    seen.closed = new Promise((end) => {
+      socket.onclose = () => end(true);
+    });
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.t === 'hi') {
+        socket.send(JSON.stringify({ t: 'join', name }));
+      } else if (message.t === 'info') {
+        seen.names = message.players.filter(({ bot }) => !bot).map((player) => player.name);
+      } else if (message.t === 'bye') {
+        seen.bye = message.text;
+      } else if (message.t === 'you') {
+        done(seen);
+      }
+    };
+  });
+  await Promise.all(['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'hoeher', 'keller'].map(async (game) => {
+    const people = await Promise.all([listen(`${game}~${first}`, anna, 'Anna'), listen(`${game}~${first}`, ben, 'Ben'), listen(`${game}~${second}`, cleo, 'Cleo'), listen(`${game}~${second}`, dora, 'Dora')]);
+    await wait(400);
+    const names = people.map((person) => person.names.filter((name) => ['Anna', 'Ben', 'Cleo', 'Dora'].includes(name)).sort().join());
+    assert.deepEqual(names, ['Anna,Ben', 'Anna,Ben', 'Cleo,Dora', 'Cleo,Dora'], game);
+    people.forEach(({ socket }) => socket.close());
+  }));
+
+  // Messages reach the own lobby only, and only from people inside.
+  const line = async (code, cookie) => {
+    const socket = new WebSocket(`ws://localhost:${w.port}/chat~${code}`, { headers: { cookie } });
+    const texts = [];
+    socket.onmessage = ({ data }) => texts.push(JSON.parse(data).text);
+    await new Promise((done) => {
+      socket.onopen = done;
+    });
+    return texts;
+  };
+  const [atBen, atDora, spying] = await Promise.all([line(first, ben), line(second, dora), line(second, ben)]);
+  assert.equal((await w.api('social/say', { code: first, text: `  Hallo\n\u202e<b>du</b> ${'x'.repeat(300)}` }, anna)).status, 200);
+  assert.equal((await w.api('social/say', { code: second, text: 'geheim' }, dora)).status, 200);
+  assert.equal((await w.api('social/say', { code: second, text: 'Hi' }, anna)).code, 'ELSEWHERE');
+  assert.equal((await w.api('social/say', { code: second, text: 'Hi' }, ben)).code, 'ELSEWHERE', 'a friend, but in another lobby');
+  for (const text of ['', ' \n ', 5, null, {}]) {
+    assert.equal((await w.api('social/say', { code: first, text }, anna)).status, 400);
+  }
+  await wait(200);
+  assert.equal(atBen.length, 1);
+  assert.match(atBen[0], /^Hallo <b>du<\/b> x+$/);
+  assert.equal(atBen[0].length, 200);
+  assert.deepEqual(atDora, ['geheim']);
+  assert.deepEqual(spying, []);
+  assert.deepEqual((await view(second, ben)).chat, []);
+  const burst = await Promise.all(Array.from({ length: 12 }, () => w.api('social/say', { code: first, text: 'spam' }, ben)));
+  assert.ok(burst.filter(({ code }) => code === 'TOO_FAST').length >= 5);
+
+  // Entering another lobby ends the game in the old one and hides what was said before.
+  const playing = await listen(`snake~${first}`, ben, 'Ben');
+  await w.api('social/enter', { code: second }, ben);
+  assert.equal(await inTime(playing.closed), true);
+  assert.match(playing.bye, /anderen Lobby/);
+  assert.equal((await view(first, ben)).inside, false);
+  assert.deepEqual((await view(first, anna)).members.map(({ name }) => name), ['Anna']);
+  const now = await view(second, ben);
+  assert.deepEqual([now.inside, now.chat], [true, []]);
+  await w.api('social/say', { code: second, text: 'Willkommen' }, cleo);
+  assert.deepEqual((await view(second, ben)).chat.map(({ text }) => text), ['Willkommen']);
+  assert.deepEqual((await view(second, dora)).chat.map(({ text }) => text), ['geheim', 'Willkommen']);
+  assert.match((await w.api('social/home', {}, ben)).link, new RegExp(second), 'back to the friends');
+});
+
 test('crypt: an unfinished run continues after a restart with the same cards', () => {
   const game = new CryptGame();
   const p = game.addPlayer('Anna', { token: 'user:a' });

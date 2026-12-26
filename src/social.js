@@ -45,6 +45,11 @@ export class Social {
       UPDATE social_lobbies SET access = 'friends' WHERE access NOT IN ('friends', 'invite');
     `);
     db.prepare("INSERT OR IGNORE INTO social_settings VALUES ('signup', ?)").run(signup ? 'open' : 'closed');
+    if (!this.setting('single')) {
+      // Up to version 2.0 people stayed in every lobby they had ever opened.
+      this.run("UPDATE social_members SET state = 'guest' WHERE state = 'member'");
+      this.set('single', 'yes');
+    }
   }
 
   get(sql, ...values) {
@@ -357,7 +362,7 @@ export class Social {
     return row ? { ...row } : null;
   }
 
-  /** Place of an account in a lobby: `member`, `invited`, `banned` or empty. */
+  /** Place of an account in a lobby: `member` is there now, `guest` was there and may come back, `invited`, `banned` or empty. */
   placeOf(code, id) {
     return this.get('SELECT state FROM social_members WHERE lobby = ? AND user = ?', code, id)?.state ?? '';
   }
@@ -427,7 +432,7 @@ export class Social {
    */
   membersOf(code) {
     return this.all("SELECT u.id, u.name, 'owner' AS state FROM social_lobbies l JOIN user u ON u.id = l.owner WHERE l.code = ?", code)
-      .concat(this.all("SELECT u.id, u.name, m.state FROM social_members m JOIN user u ON u.id = m.user WHERE m.lobby = ? AND m.state <> 'banned' ORDER BY m.state DESC, u.name COLLATE NOCASE", code))
+      .concat(this.all("SELECT u.id, u.name, m.state FROM social_members m JOIN user u ON u.id = m.user WHERE m.lobby = ? AND m.state IN ('member', 'invited') ORDER BY m.state DESC, u.name COLLATE NOCASE", code))
       .map((row) => ({ ...row }));
   }
 
@@ -437,15 +442,35 @@ export class Social {
   }
 
   /**
-   * Makes somebody a member of a lobby. The caller has to check `mayEnter` first.
+   * Makes somebody a member of a lobby and takes them out of all others, because everybody is in exactly one lobby.
+   * The caller has to check `mayEnter` first.
    *
    * @param {{code: string, owner: string}} lobby - The lobby.
    * @param {string} id - Account id.
+   * @returns {boolean} Whether they were somewhere else before.
    */
   enter(lobby, id) {
-    if (lobby.owner !== id && this.placeOf(lobby.code, id) !== 'member') {
-      this.setPlace(lobby.code, id, 'member');
+    const moved = this.run("UPDATE social_members SET state = 'guest' WHERE user = ? AND state = 'member' AND lobby <> ?", id, lobby.code) > 0;
+    if (lobby.owner === id || this.placeOf(lobby.code, id) === 'member') {
+      return moved;
     }
+    this.setPlace(lobby.code, id, 'member');
+    return true;
+  }
+
+  /**
+   * The one lobby an account is in: the lobby of a friend after entering it, otherwise the own one.
+   *
+   * @param {string} id - Account id.
+   * @returns {string} Lobby code, empty if there is no own lobby yet.
+   */
+  currentLobby(id) {
+    const row = this.get("SELECT lobby FROM social_members WHERE user = ? AND state = 'member'", id);
+    const lobby = row ? this.lobby(row.lobby) : null;
+    if (lobby && this.mayEnter(lobby, id)) {
+      return lobby.code;
+    }
+    return this.get('SELECT code FROM social_lobbies WHERE owner = ? ORDER BY created DESC, rowid DESC LIMIT 1', id)?.code ?? '';
   }
 
   /**

@@ -25,7 +25,6 @@ main .go button { width: min(460px, 100%); font-size: 19px; background: #ffcf3a;
 </head>
 <body>
 ${nav('/lobby')}
-<script src="/social.js"></script>
 <main>
 <div id="problem"></div>
 <div id="open" hidden>
@@ -40,6 +39,8 @@ ${nav('/lobby')}
 <div id="others"></div>
 <p><button id="findFriends" type="button" class="small second">Freunde suchen und hinzufügen</button></p>
 </div>
+<h2>Chat</h2>
+<div id="chat"></div>
 <div id="settings"><label>Wer darf rein?<select id="access"><option value="friends">Alle meine Freunde</option><option value="invite">Nur wen ich einlade</option></select></label></div>
 <div id="guest" hidden><p><button id="leave" type="button" class="small second">Lobby verlassen</button></p></div>
 <div id="more" hidden><h2>Andere Lobbys</h2><div id="moreList"></div></div>
@@ -57,6 +58,7 @@ ${nav('/lobby')}
 <div class="go"><p id="waiting"></p><button id="start" type="button"></button></div>
 </div>
 </main>
+<script src="/social.js"></script>
 <script src="/lobby.js"></script>
 </body>
 </html>

@@ -295,6 +295,12 @@ function expel(client) {
  */
 async function recheck(id = '') {
   const affected = Object.values(rooms).flatMap((room) => [...room.clients]).filter((client) => !id || client.account === id);
+  const listening = [...lines].filter((line) => !id || line.account === id);
+  await Promise.all(listening.map(async (line) => {
+    if ((await accountOf(accounts, line.cookie))?.id !== line.account) {
+      line.connection.close();
+    }
+  }));
   await Promise.all(affected.map(async (client) => {
     const account = await accountOf(accounts, client.cookie);
     if (client.gone) {
@@ -321,7 +327,7 @@ function welcome(client, streamId = '') {
   if (!lobby) {
     return;
   }
-  social.enter(lobby, client.account);
+  goInto(lobby, client.account);
   client.room.clients.add(client);
   client.connection.send(JSON.stringify({
     t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName,
@@ -487,6 +493,76 @@ async function handleAccount(req, res, action) {
 
 /** When somebody had a page open for the last time, and which lobby it showed. */
 const seen = new Map();
+
+/* ---------- Chat ---------- */
+
+const MAX_CHAT = 60;
+const MAX_TEXT = 200;
+/** Messages by lobby. They are only kept in memory. */
+const chats = new Map();
+/** Open connections that get new messages right away. */
+const lines = new Set();
+/** When somebody entered a lobby, as `CODE id`. What was said before stays between the others. */
+const entered = new Map();
+/** How many messages an account may still send, so nobody can flood the others. */
+const breath = new Map();
+let lastMessage = 0;
+
+/** Puts somebody into a lobby. Games that are still open in other lobbies end, otherwise groups would mix. */
+function goInto(lobby, id) {
+  if (social.enter(lobby, id)) {
+    entered.set(`${lobby.code} ${id}`, Date.now());
+  }
+  sendAway(id, (code) => code !== lobby.code);
+}
+
+/** Ends the games of an account in all lobbies the filter selects. */
+function sendAway(id, affects) {
+  for (const { code, clients } of Object.values(rooms)) {
+    for (const client of affects(code) ? [...clients] : []) {
+      if (client.account === id) {
+        client.connection.send(JSON.stringify({ t: 'bye', text: 'Du bist inzwischen in einer anderen Lobby. Zum Zurückkommen Seite neu laden.' }));
+        expel(client);
+      }
+    }
+  }
+}
+
+function chatFor(code, id) {
+  const since = entered.get(`${code} ${id}`) ?? 0;
+  return (chats.get(code) ?? []).filter(({ at }) => at >= since);
+}
+
+/** Sends a message to everybody in the lobby and returns an error code, empty on success. */
+function say({ id, name }, data) {
+  const code = String(data?.code);
+  // Control characters and changes of the writing direction could garble the messages of others.
+  const text = [...(typeof data?.text === 'string' ? data.text : '').replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, MAX_TEXT).join('');
+  if (!text) {
+    return 'BROKEN';
+  }
+  if (!social.lobby(code) || social.currentLobby(id) !== code) {
+    return 'ELSEWHERE';
+  }
+  const now = Date.now();
+  const { left, at } = breath.get(id) ?? { left: 6, at: now };
+  const budget = Math.min(6, left + (now - at) / 1200);
+  if (budget < 1) {
+    return 'TOO_FAST';
+  }
+  breath.set(id, { left: budget - 1, at: now });
+  // Stays unique after a restart, too.
+  lastMessage = Math.max(lastMessage + 1, now);
+  const message = { id: lastMessage, who: id, name, text, at: now };
+  chats.set(code, [...(chats.get(code) ?? []), message].slice(-MAX_CHAT));
+  for (const line of lines) {
+    if (line.code === code && social.currentLobby(line.account) === code) {
+      line.connection.send(JSON.stringify(message));
+    }
+  }
+  return '';
+}
+
 /** When the owner of a lobby started a game, so the others can follow. */
 const rounds = new Map();
 
@@ -504,10 +580,10 @@ function whereIs(id) {
       }
     }
   }
-  const { at = 0, code = '' } = seen.get(id) ?? {};
+  const { at = 0, code = '', there = 0 } = seen.get(id) ?? {};
   const age = Date.now() - at;
   // Browsers let pages in the background ask only once a minute.
-  return { status: age < 70000 ? 'online' : 'offline', kind: '', code: age < 12000 ? code : '' };
+  return { status: age < 70000 ? 'online' : 'offline', kind: '', code: Date.now() - there < 12000 ? code : '' };
 }
 
 const linkTo = (page, code) => `/${page}?lobby=${code}`;
@@ -518,13 +594,14 @@ function lobbyView(code, id) {
   if (!lobby || !social.mayEnter(lobby, id)) {
     return { error: lobby ? closedText(lobby) : GONE };
   }
+  const inside = social.currentLobby(id) === code;
   return {
-    code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, round: rounds.get(code) ?? 0,
+    code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, inside, chat: inside ? chatFor(code, id) : [], round: rounds.get(code) ?? 0,
     saves: LASTING.includes(lobby.game) ? social.savesOf(lobby.owner, lobby.game) : null,
     members: social.membersOf(code).map((member) => {
       const { status, kind, code: at } = whereIs(member.id);
       return { ...member, me: member.id === id, status, here: at === code, kind: at === code ? kind : '' };
-    }),
+    }).filter(({ state, status, me }) => me || state !== 'member' || status !== 'offline'),
   };
 }
 
@@ -540,7 +617,7 @@ function socialView({ id, name }, code) {
   });
   const present = (lobby) => social.membersOf(lobby.code).filter((member) => whereIs(member.id).code === lobby.code).length;
   return {
-    name, games: GAME_NAMES, friends, invitations: social.invitationsFor(id), news: social.newsFor(id), lobby: code ? lobbyView(code, id) : null,
+    id, name, games: GAME_NAMES, friends, invitations: social.invitationsFor(id), news: social.newsFor(id), lobby: code ? lobbyView(code, id) : null,
     lobbies: social.lobbiesFor(id).map((lobby) => ({ code: lobby.code, game: lobby.game, owner: lobby.ownerName, mine: lobby.owner === id, present: present(lobby) })),
   };
 }
@@ -571,7 +648,9 @@ async function handleSocial(req, res, action, account) {
   const { id } = account;
   if (req.method === 'GET') {
     const code = new URL(req.url, 'http://host').searchParams.get('lobby') ?? '';
-    seen.set(id, { at: Date.now(), code });
+    // A forgotten tab with another lobby does not count.
+    const here = code !== '' && social.currentLobby(id) === code;
+    seen.set(id, { ...seen.get(id), at: Date.now(), ...(here && { code, there: Date.now() }) });
     reply(res, 200, socialView(account, code));
     return;
   }
@@ -596,6 +675,13 @@ async function handleSocial(req, res, action, account) {
     const own = social.ownLobby(id);
     social.changeLobby(id, 'game', { code: own, game: data?.game });
     answerData = { link: linkTo('lobby', own) };
+  } else if (action === 'home') {
+    // Back to the friends, but only as long as somebody is still there.
+    const current = social.currentLobby(id);
+    const company = current && social.membersOf(current).some((member) => member.id !== id && whereIs(member.id).code === current);
+    answerData = { link: linkTo('lobby', company ? current : social.ownLobby(id)) };
+  } else if (action === 'say') {
+    code = say(account, data);
   } else if (action === 'invite') {
     const own = social.invite(id, data?.id);
     code = own ? '' : 'NOBODY';
@@ -603,12 +689,15 @@ async function handleSocial(req, res, action, account) {
   } else if (action === 'enter') {
     const lobby = social.lobby(String(data?.code));
     if (lobby && social.mayEnter(lobby, id)) {
-      social.enter(lobby, id);
+      goInto(lobby, id);
     } else {
       code = 'CLOSED';
     }
   } else if (action === 'leave') {
     social.leave(id, data?.code);
+    if (social.lobby(String(data?.code))?.owner !== id) {
+      sendAway(id, (left) => left === data?.code);
+    }
   } else if (action === 'game' || action === 'access' || action === 'kick') {
     code = social.changeLobby(id, action, data);
     await recheck();
@@ -698,6 +787,7 @@ async function handleAdmin(req, res, action, account) {
         closeRoom(path);
       }
     }
+    gone.lobbies.forEach((code) => chats.delete(code));
     gone.saves.forEach((save) => deleteProgress(fileOf(save)));
   }
   await recheck(user.id);
@@ -812,6 +902,20 @@ async function upgrade(req, socket, head) {
   }
   if (!account) {
     socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const [kind, code = ''] = (req.url ?? '').slice(1).split('~');
+  if (kind === 'chat') {
+    const lobby = social.lobby(code);
+    if (!lobby || !social.mayEnter(lobby, account.id)) {
+      refuse(req, socket, head);
+      return;
+    }
+    const line = { account: account.id, code, cookie: req.headers.cookie };
+    line.connection = acceptWebSocket(req, socket, head, { onMessage() {}, onClose: () => lines.delete(line) });
+    if (line.connection) {
+      lines.add(line);
+    }
     return;
   }
   const room = findRoom((req.url ?? '').slice(1));
@@ -939,7 +1043,7 @@ function broadcast(room) {
 }
 
 setInterval(() => {
-  for (const { clients } of Object.values(rooms)) {
+  for (const clients of [lines, ...Object.values(rooms).map((room) => room.clients)]) {
     for (const client of clients) {
       if (Date.now() - client.connection.lastSeen > 15000) {
         client.connection.terminate();
