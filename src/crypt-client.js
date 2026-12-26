@@ -3,12 +3,13 @@
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
  * @param {(options: any) => any} createKit - Shared browser toolkit.
+ * @param {(kit: any, options: any) => any} createStats - Window with the contributions of everybody.
  * @param {() => any} createNetcode - Interpolation and prediction.
  * @param {any} motion - Movement rules shared with the server.
- * @param {{CLASSES: any, CARDS: any, FOREVER: any, QUIRKS: any, DEALS: any}} rules - Texts and prices shared with the server.
+ * @param {{CLASSES: any, ABILITIES: any, CARDS: any, FOREVER: any, QUIRKS: any, DEALS: any}} rules - Texts and prices shared with the server.
  * @param {() => any} createCryptArt - Drawing functions for rooms and figures.
  */
-export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
+export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
@@ -51,11 +52,13 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
     champion: '',
     names: ['Kellerassel', 'Fackel-Franz', 'Gruftine', 'Sir Socke', 'Moderich', 'Spinnweb', 'Dosenöffner', 'Waldschrat'],
     onMessage(message) {
+      stats.onMessage(message);
       if (message.t === 'map' || (message.t === 's' && message.map)) {
         applyMap(message.t === 'map' ? message : message.map);
       }
       if (message.t === 'me') {
         me = message;
+        renderExtras();
         renderOffer();
         renderCamp();
       } else if (message.t === 's') {
@@ -70,6 +73,15 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
     onLost: () => own.stop(),
   });
   const { $, colorOf, nameOf } = kit;
+  const stats = createStats(kit, {
+    title: 'Wer hat hier aufgeräumt?', periods: ['Dieser Lauf', 'Lauf davor', 'Gesamt'],
+    metrics: [[0, 'Schaden'], [3, 'Gegner'], [4, 'Heilung'], [5, 'Kassiert']],
+    describe: ([damage, best, boss, kills, heal, taken, downs, saves], format) => [
+      `Schaden ${format(damage)}, davon ${format(boss)} an Bossen, stärkster Treffer ${format(best)}`,
+      `${format(kills)} Gegner erledigt, ${format(heal)} geheilt, ${format(taken)} kassiert`,
+      `${format(downs)} Mal umgefallen, ${format(saves)} Mal andere wiederbelebt`,
+    ],
+  });
   const canvas = $('stage');
   const ctx = canvas.getContext('2d');
   const dark = document.createElement('canvas');
@@ -201,6 +213,19 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       const size = { magier: 240, heiler: 300, ritter: 105, jaeger: 60 }[b];
       rings.push({ x: c, y: d, r: size, color: { magier: '#9fe8ff', heiler: '#7dffb0', ritter: '#ffe0a0', jaeger: '#ffd84a' }[b], age: 0 });
       kit.play(b === 'magier' ? 'frost' : b === 'heiler' ? 'heal' : 'go');
+    } else if (type === 'cast') {
+      const [size, color, sound] = {
+        ritter0: [190, '#ffb35a', 'boom'], ritter1: [260, '#9fd8ff', 'go'], ritter2: [320, '#ff7a5a', 'boss'],
+        jaeger0: [60, '#ffd84a', 'arrow'], jaeger1: [70, '#ff9a4a', 'go'], jaeger2: [90, '#ff7a2f', 'go'],
+        magier0: [80, '#cfe8ff', 'frost'], magier1: [80, '#ff9a4a', 'fire'], magier2: [340, '#b06bff', 'boom'],
+        heiler0: [90, '#bff8ff', 'heal'], heiler1: [320, '#ffe08a', 'heal'], heiler2: [600, '#ffffff', 'heal'],
+      }[b];
+      rings.push({ x: c, y: d, r: size, color, age: 0 });
+      burst(c, d, color, 16, 240);
+      kit.play(sound);
+      if (a !== kit.myId) {
+        kit.feed(`${nameOf(a)}: ${ABILITIES[b.slice(0, -1)][b.at(-1)][1]}!`);
+      }
     } else if (type === 'bolt') {
       bolts.push({ points: a, age: 0 });
     } else if (type === 'puff') {
@@ -347,6 +372,30 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       act(id);
     });
   }
+  let extraKey = '';
+  /** Buttons of the unlocked abilities. */
+  function renderExtras() {
+    const key = `${me.kind} ${me.skills ?? 0}`;
+    if (key === extraKey) {
+      return;
+    }
+    extraKey = key;
+    $('extras').replaceChildren(...(ABILITIES[me.kind] ?? []).slice(0, me.skills ?? 0).map(([icon, name, sub], i) => {
+      const button = kit.element('button', '');
+      button.className = 'pad';
+      button.title = `${name}: ${sub}`;
+      button.ariaLabel = name;
+      button.dataset.key = i + 2;
+      button.append(kit.element('b', icon), kit.element('i', ''));
+      button.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        act(`skill${i + 2}`);
+      });
+      return button;
+    }));
+  }
+
+  const CARD_KEYS = ['KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK'];
   addEventListener('keydown', (event) => {
     if (!kit.myId || event.target === $('name') || event.ctrlKey || event.metaKey || event.altKey) {
       return;
@@ -363,9 +412,12 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       kit.send({ t: 'reroll' });
     } else if (event.code === 'KeyE' && !event.repeat) {
       act('skill');
-    } else if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
+    } else if (/^(Digit|Numpad)[1-4]$/.test(event.code) && !event.repeat) {
+      const slot = event.code.at(-1);
+      act(slot === '1' ? 'skill' : `skill${slot}`);
+    } else if (CARD_KEYS.includes(event.code) && !event.repeat) {
       if (!$('offer').hidden) {
-        $('offerCards').children[Number(event.code[5]) - 1]?.click();
+        $('offerCards').children[CARD_KEYS.indexOf(event.code)]?.click();
       }
     }
   });
@@ -431,7 +483,7 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       }));
     }
     [...$('offerCards').children].forEach((button, n) => {
-      button.dataset.key = n + 1;
+      button.dataset.key = CARD_KEYS[n]?.at(-1) ?? '';
     });
     $('reroll').hidden = !offer || me.dice < 1;
     text($('reroll'), `🎲 Andere Karten (${me.dice})`);
@@ -490,6 +542,28 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       });
       shop.append(button);
     }
+    const unlocks = kit.element('div', '');
+    unlocks.className = 'shelf';
+    const first = kit.element('button', '');
+    const about = kit.element('div', `${CLASSES[mine.kind].text.split('Fähigkeit: ')[1]}. Lädt ${CLASSES[mine.kind].skill} s`);
+    about.prepend(kit.element('strong', `1: ${CLASSES[mine.kind].skillName}`));
+    first.append(kit.element('span', CLASSES[mine.kind].icon), about, kit.element('b', '✓'));
+    first.disabled = true;
+    first.className = 'have';
+    unlocks.append(first, ...ABILITIES[mine.kind].map(([icon, name, sub, pause, price], i) => {
+      const count = me.kind === mine.kind ? me.skills ?? 0 : 0;
+      const button = kit.element('button', '');
+      const middle = kit.element('div', `${sub}. Lädt ${pause} s`);
+      middle.prepend(kit.element('strong', `${i + 2}: ${name}`));
+      button.append(kit.element('span', icon), middle, kit.element('b', i < count ? '✓' : i > count ? `🔒 ${price}` : `🪙 ${price}`));
+      button.disabled = i !== count || price > me.gold;
+      button.className = i < count ? 'have' : '';
+      button.addEventListener('click', () => {
+        kit.send({ t: 'unlock' });
+        kit.play('win');
+      });
+      return button;
+    }));
     const humans = players.filter((p) => !p.bot);
     const ready = kit.element('button', `${mine.ready ? 'Warte auf die anderen' : 'Ab in den Keller!'} (${humans.filter((p) => p.ready).length}/${humans.length})`);
     ready.id = 'ready';
@@ -510,7 +584,14 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       });
       extra.push(fresh);
     }
-    camp.replaceChildren(head, intro, ...extra, kit.element('h3', 'Wer willst du sein?'), kit.element('p', CLASSES[mine.kind].text), classes,
+    const board = kit.element('div', '');
+    board.className = 'awards';
+    board.append(...(resume ? [] : summary?.awards ?? []).map((line) => kit.element('p', line)));
+    const counters = kit.element('button', '📊 Statistik: wer hat wie viel Schaden gemacht?');
+    counters.className = 'wide';
+    counters.addEventListener('click', stats.open);
+    camp.replaceChildren(head, intro, board, counters, ...extra, kit.element('h3', 'Wer willst du sein?'), kit.element('p', CLASSES[mine.kind].text), classes,
+      kit.element('h3', `Fähigkeiten als ${CLASSES[mine.kind].name} freischalten: du hast ${me.gold} Gold`), unlocks,
       kit.element('h3', `Für immer stärker werden: du hast ${me.gold} Gold`), shop, ready);
     camp.scrollTop = scroll;
   }
@@ -545,7 +626,7 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
     while (party.children.length > snap.p.length) {
       party.lastElementChild.remove();
     }
-    snap.p.forEach(([id, , , , , hp, max, , , skill, dash], i) => {
+    snap.p.forEach(([id, , , , , hp, max, , , skill, dash, , , , more], i) => {
       const node = party.children[i];
       text(node.firstElementChild, hp > 0 ? nameOf(id) : `${nameOf(id)} braucht Hilfe`);
       node.classList.toggle('down', hp <= 0);
@@ -558,6 +639,10 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
           $(name).lastElementChild.style.transform = `scaleY(${wait})`;
           $(name).classList.toggle('ok', wait === 0);
         }
+        [...$('extras').children].forEach((button, n) => {
+          button.lastElementChild.style.transform = `scaleY(${more[n] ?? 0})`;
+          button.classList.toggle('ok', more[n] === 0);
+        });
       }
     });
     drawMap(snap);
@@ -667,6 +752,13 @@ export function runCrypt(createKit, createNetcode, motion, { CLASSES, CARDS, FOR
       ctx.globalAlpha = 0.55;
       ctx.drawImage(art.glow('#ffb35a'), x - 46, y - 46, 92, 92);
       ctx.globalAlpha = 1;
+    }
+    for (const [flag, glow] of [[64, '#ff6a4a'], [128, '#ffd23a'], [256, '#ffe9a0']]) {
+      if (flags & flag) {
+        ctx.globalAlpha = 0.4 + Math.sin(now * 9) * 0.12;
+        ctx.drawImage(art.glow(glow), x - 50, y - 52, 100, 100);
+        ctx.globalAlpha = 1;
+      }
     }
     p.hurt = Math.max(0, 1 - (now - (flashes.get(id) ?? -9)) * 5);
     p.swing = Math.max(0, 1 - (now - (lastSwing.get(id) ?? -9)) * 6);

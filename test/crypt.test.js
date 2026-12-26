@@ -164,6 +164,7 @@ test('crypt: every card and every permanent upgrade works in a fight', () => {
     const p = game.addPlayer('Test', { token: 't' });
     p.profile.forever = Object.fromEntries(Object.entries(FOREVER).map(([id, entry]) => [id, entry[3]]));
     game.receive(p.id, { t: 'class', id: kind });
+    p.profile.skills = { [kind]: 3 };
     game.receive(p.id, { t: 'ready' });
     game.step(1 / 60);
     p.cards = Object.fromEntries(Object.entries(CARDS).map(([id, entry]) => [id, entry[3]]));
@@ -177,11 +178,146 @@ test('crypt: every card and every permanent upgrade works in a fight', () => {
     for (let i = 0; i < 60 * 15 && game.phase === 'run'; i++) {
       p.safe = 1;
       p.skillWait = Math.min(p.skillWait, 1);
-      game.action(p.id, i % 90 === 0 ? 'dash' : 'skill');
+      p.waits = p.waits.map((wait) => Math.min(wait, 1));
+      game.action(p.id, i % 90 === 0 ? 'dash' : ['skill', 'skill2', 'skill3', 'skill4'][i % 4]);
       game.step(1 / 60);
       assert.ok(Number.isFinite(p.hp + p.x + p.y + p.profile.gold + game.xp), kind);
       assert.ok(game.monsters.every((m) => Number.isFinite(m.hp + m.x + m.y)), kind);
     }
     assert.ok(game.kills > 5, `${kind}: ${game.kills}`);
+  }
+});
+
+test('statistics count real damage, healing and rescues for the right hero and survive a restart', () => {
+  let game = new CryptGame(null, () => 0.5);
+  const a = game.addPlayer('Anna', { token: 'user:a' });
+  const b = game.addPlayer('Ben', { token: 'user:b' });
+  for (const p of [a, b]) {
+    game.receive(p.id, { t: 'ready' });
+  }
+  game.step(1 / 60);
+  assert.equal(game.phase, 'run');
+  const of = (g, name, period = 'run') => {
+    const { [period]: [damage, best, boss, kills, heal, taken, downs, saves] } = g.tally.list(g.players.values()).find((entry) => entry.name === name);
+    return { damage, best, boss, kills, heal, taken, downs, saves };
+  };
+  const monster = (hp, more = {}) => Object.assign(game.spawn('ratte', a.x, a.y, 0), { hp, max: hp, ...more });
+  game.monsters = [];
+  a.cards = {};
+  a.crit = 0;
+
+  game.strike(a, monster(10), 1000);
+  assert.deepEqual([of(game, 'Anna').damage, of(game, 'Anna').kills], [10, 1], 'only the health that was left counts');
+  assert.ok(of(game, 'Anna').best >= 900);
+  const crate = monster(20, { prop: true, type: 'kiste' });
+  game.strike(a, crate, 5);
+  assert.equal(of(game, 'Anna').damage, 10, 'crates are no enemies');
+  const boss = monster(500, { boss: true, poison: 1, poisonPower: 6, poisonBy: b });
+  game.stepMonster(boss, 0.5);
+  assert.deepEqual([of(game, 'Ben').damage, of(game, 'Ben').boss], [6, 6], 'poison counts for whoever used it');
+
+  b.safe = 0;
+  b.armor = 1;
+  b.care = 1;
+  b.cards = {};
+  b.hp = 30;
+  game.heal(b, 20, a);
+  game.heal(b, 5);
+  assert.equal(of(game, 'Anna').heal, 20);
+  game.hurt(b, 9999);
+  assert.deepEqual([of(game, 'Ben').taken, of(game, 'Ben').downs], [55, 1]);
+  Object.assign(b, { x: a.x, y: a.y, revive: 0.999, spare: 0 });
+  game.stepHero(b, 0.1);
+  assert.equal(of(game, 'Anna').saves, 1);
+
+  game = new CryptGame(JSON.parse(JSON.stringify(game.save())), () => 0.5);
+  const back = game.addPlayer('Anna', { token: 'user:a' });
+  game.receive(back.id, { t: 'ready' });
+  game.step(1 / 60);
+  assert.equal(of(game, 'Anna').damage, 10, 'the same run goes on');
+  assert.equal(game.tally.list(game.players.values()).find(({ name }) => name === 'Ben').id, 0, 'absent players stay in the list');
+  game.endRun();
+  assert.match(game.info().summary.awards.join(), /Anna mit 10 Schaden/);
+  game.receive(back.id, { t: 'ready' });
+  game.step(1 / 60);
+  assert.deepEqual([of(game, 'Anna').damage, of(game, 'Anna', 'last').damage, of(game, 'Anna', 'total').damage], [0, 10, 10]);
+  assert.doesNotThrow(() => new CryptGame({ tally: { run: 5, entries: [null, 3, { token: 'x', run: { damage: 'viel' } }] } }).addPlayer('X', { token: 'x' }));
+});
+
+test('abilities are unlocked one after the other, have a cooldown and stay with the account', () => {
+  let game = new CryptGame(null, () => 0.5);
+  const p = game.addPlayer('Anna', { token: 'user:a' });
+  game.receive(p.id, { t: 'class', id: 'magier' });
+  p.profile.gold = 200;
+  game.receive(p.id, { t: 'unlock' });
+  game.receive(p.id, { t: 'unlock' });
+  assert.deepEqual([game.unlocked(p), p.profile.gold], [1, 80], 'the second one is too expensive');
+  game.receive(p.id, { t: 'class', id: 'ritter' });
+  assert.equal(game.unlocked(p), 0, 'every class learns on its own');
+  game.receive(p.id, { t: 'class', id: 'magier' });
+  game.receive(p.id, { t: 'ready' });
+  game.step(1 / 60);
+  p.profile.gold = 9999;
+  game.receive(p.id, { t: 'unlock' });
+  assert.equal(game.unlocked(p), 1, 'only in the camp');
+
+  game.monsters = [];
+  game.action(p.id, 'skill2');
+  assert.equal(p.waits[0], 0, 'nothing to hit, so it stays ready');
+  const m = Object.assign(game.spawn('ratte', p.x + 40, p.y, 0), { hp: 1000, max: 1000 });
+  game.action(p.id, 'skill2');
+  const left = m.hp;
+  assert.ok(left < 1000);
+  assert.ok(p.waits[0] > 5);
+  for (const what of ['skill2', 'skill3', 'skill4', 'skill5', 'skillx', null, {}, 7]) {
+    game.action(p.id, what);
+  }
+  assert.equal(m.hp, left, 'cooling down or still locked');
+  const [hero] = game.snapshot().p;
+  assert.equal(hero.at(-1).length, 1);
+
+  game = new CryptGame(JSON.parse(JSON.stringify(game.save())));
+  const back = game.addPlayer('Anna', { token: 'user:a' });
+  assert.deepEqual(back.profile.skills, { magier: 1 });
+  const odd = new CryptGame({ profiles: [{ token: 'x', kind: 'ritter', skills: { ritter: 99, toString: 2, heiler: 'viel' } }] }).addPlayer('X', { token: 'x' });
+  assert.deepEqual(odd.profile.skills, { ritter: 3 });
+});
+
+test('friends benefit from abilities, and a miracle brings everybody back', () => {
+  const game = new CryptGame(null, () => 0.5);
+  const [a, b] = ['Anna', 'Ben'].map((name) => game.addPlayer(name, { token: `user:${name}` }));
+  game.receive(a.id, { t: 'class', id: 'heiler' });
+  a.profile.skills = { heiler: 3 };
+  [a, b].forEach((p) => game.receive(p.id, { t: 'ready' }));
+  game.step(1 / 60);
+  game.monsters = [];
+  Object.assign(b, { x: a.x, y: a.y, hp: 20 });
+  game.action(a.id, 'skill3');
+  const target = { hp: 100, max: 100, x: b.x, y: b.y };
+  assert.ok(game.bonus(b, target) >= 1.3);
+  game.stepHero(b, 1);
+  assert.ok(b.hp > 20);
+  Object.assign(b, { hp: 0, revive: 0 });
+  game.action(a.id, 'skill4');
+  game.stepHero(b, 1 / 60);
+  assert.ok(b.hp > 0);
+  assert.equal(a.tally.run.saves, 1);
+});
+
+test('the difficulty makes monsters tougher and raises the reward', () => {
+  const [hp, damage, gold] = [0, 1, 2, 3].map((level) => {
+    const game = new CryptGame(null, () => 0.5);
+    game.difficulty = level;
+    const p = game.addPlayer('Anna');
+    game.receive(p.id, { t: 'ready' });
+    game.step(1 / 60);
+    game.floor = 3;
+    game.earned = 0;
+    const m = game.spawn('ratte', 0, 0, 0);
+    game.earn(100);
+    return [m.max, m.damage, game.earned];
+  }).reduce((columns, row) => row.map((value, i) => [...columns[i], value]), [[], [], []]);
+  for (const column of [hp, damage, gold]) {
+    assert.ok(column.every((value, i) => i === 0 || value > column[i - 1]), String(column));
   }
 });

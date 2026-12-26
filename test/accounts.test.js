@@ -290,9 +290,21 @@ test('accounts and lobbies: progress, invitations, friends and saved games survi
   await w.api('social/read', { remove: true }, kim);
   assert.deepEqual(await news(kim), []);
   assert.equal((await w.visit(room, kim)).t, 'me');
-  for (const [action, data] of [['game', { game: 'snake' }], ['access', { access: 'friends' }], ['start', {}], ['kick', { id: kimId }]]) {
+  for (const [action, data] of [['game', { game: 'snake' }], ['access', { access: 'friends' }], ['level', { level: 3 }], ['start', {}], ['kick', { id: kimId }]]) {
     assert.equal((await w.api(`social/${action}`, { code, ...data }, kim)).status, 400, `${action} is only for the host`);
   }
+
+  // Every game remembers its own difficulty.
+  for (const level of [4, -1, 1.5, '2', null]) {
+    assert.equal((await w.api('social/level', { code, level }, cookie)).status, 400);
+  }
+  await w.api('social/level', { code, level: 3 }, cookie);
+  const levelNow = async () => (await w.api(`social?lobby=${code}`, null, cookie)).lobby.level;
+  assert.equal(await levelNow(), 3);
+  await w.api('social/game', { code, game: 'snake' }, cookie);
+  assert.equal(await levelNow(), 1);
+  await w.api('social/game', { code, game: 'keller' }, cookie);
+  assert.equal(await levelNow(), 3);
 
   // Several saved games per game, and the gold counts in all of them.
   const saves = async () => (await w.api(`social?lobby=${code}`, null, cookie)).lobby.saves;
@@ -406,6 +418,24 @@ test('lobbies: groups never mix, and the chat stays inside', { timeout: 60000 },
   assert.deepEqual((await view(second, ben)).chat, []);
   const burst = await Promise.all(Array.from({ length: 12 }, () => w.api('social/say', { code: first, text: 'spam' }, ben)));
   assert.ok(burst.filter(({ code }) => code === 'TOO_FAST').length >= 5);
+
+  // Sounds go along with a message, ideas go to the administrator.
+  await wait(3500);
+  await w.api('social/say', { code: first, text: 'Tröte', sound: 'troete' }, ben);
+  await w.api('social/say', { code: first, text: 'Hm', sound: '<script>' }, anna);
+  assert.deepEqual((await view(first, anna)).chat.slice(-2).map(({ sound }) => sound), ['troete', '']);
+  const admin = await w.admin();
+  assert.equal((await w.api('social/wish', { text: ' Mehr\nKonfetti ', game: 'keller' }, ben)).status, 200);
+  assert.equal((await w.api('social/wish', { text: ' ' }, ben)).status, 400);
+  const [idea] = (await w.api('admin', null, admin)).wishes;
+  assert.deepEqual([idea.name, idea.game, idea.text], ['Ben', 'keller', 'Mehr Konfetti']);
+  assert.equal((await w.api('social', null, admin)).news[0].kind, 'wish');
+  assert.equal((await w.api('admin/done', { id: idea.id }, ben)).status, 403);
+  await w.api('admin/done', { id: idea.id }, admin);
+  assert.deepEqual((await w.api('admin', null, admin)).wishes, []);
+  assert.equal((await w.api('social', null, ben)).news[0].kind, 'done');
+  const flood = await Promise.all(Array.from({ length: 12 }, (_, i) => w.api('social/wish', { text: `Idee ${i}` }, dora)));
+  assert.equal(flood.filter(({ code }) => code === 'TOO_MANY_WISHES').length, 2);
 
   // Entering another lobby ends the game in the old one and hides what was said before.
   const playing = await listen(`snake~${first}`, ben, 'Ben');

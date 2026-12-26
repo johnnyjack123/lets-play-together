@@ -11,6 +11,7 @@ export function runSocial() {
     YOURSELF: 'Mit dir selbst bist du hoffentlich schon befreundet.',
     TOO_MANY: 'Mehr Freunde passen nicht auf die Liste.',
     TOO_MANY_SAVES: 'Mehr als 12 Spielstände pro Spiel gehen nicht. Lösch erst einen.',
+    TOO_MANY_WISHES: 'Du hast schon 10 offene Ideen. Warte, bis der Admin sie gelesen hat.',
     TOO_FAST: 'Nicht so schnell, gleich geht es weiter.',
     ELSEWHERE: 'Du bist gerade in einer anderen Lobby.',
     CLOSED: 'Diese Lobby ist für dich nicht offen.',
@@ -163,7 +164,7 @@ export function runSocial() {
   function renderNews() {
     newsList.replaceChildren(...data.news.map(({ id, kind, who, name, at, fresh }) => {
       const tools = [];
-      let text = { asked: 'möchte mit dir befreundet sein', accepted: 'hat deine Anfrage angenommen', invited: 'hat dich in die Lobby eingeladen', joined: 'hat mit deinem Einladungscode ein Konto erstellt' }[kind];
+      let text = { asked: 'möchte mit dir befreundet sein', accepted: 'hat deine Anfrage angenommen', invited: 'hat dich in die Lobby eingeladen', joined: 'hat mit deinem Einladungscode ein Konto erstellt', wish: 'hat eine Idee geschickt', done: 'hat deine Idee umgesetzt' }[kind];
       const invitation = kind === 'invited' ? data.invitations.find(({ ownerId }) => ownerId === who) : null;
       if (kind === 'asked' && data.friends.some((friend) => friend.id === who && friend.state === 'asks')) {
         tools.push(button('Annehmen', '', () => act('accept', { id: who })), button('Ablehnen', 'second', () => act('unfriend', { id: who })));
@@ -171,6 +172,9 @@ export function runSocial() {
         text = 'und du seid jetzt befreundet';
       } else if (invitation) {
         tools.push(link('Rein da', `/lobby?lobby=${invitation.code}`), button('Ablehnen', 'second', () => act('leave', { code: invitation.code })));
+      }
+      if (kind === 'wish') {
+        tools.push(link('Ansehen', '/verwaltung#ideen'));
       }
       const node = person(name, `${text}, ${ago(at)}`, '', ...tools);
       node.classList.toggle('new', fresh || highlighted.has(id));
@@ -279,51 +283,224 @@ export function runSocial() {
 
   /* ---------- Chat ---------- */
 
-  /** Chat of the lobby: a part of the lobby page, a small window above the games. */
+  /** Sounds for shouts in the chat, all made by the browser. Muted together with the sound of the games. */
+  function createShouts() {
+    let ctx = null;
+    let noise = null;
+    const muted = () => {
+      try {
+        return localStorage.getItem('rs-sound') === 'off';
+      } catch {
+        return false;
+      }
+    };
+    const wake = () => {
+      if (!ctx) {
+        ctx = new AudioContext();
+        noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        noise.getChannelData(0).forEach((_, i, samples) => {
+          samples[i] = Math.random() * 2 - 1;
+        });
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
+    };
+    // Browsers only allow sound after the first touch or key.
+    for (const type of ['pointerdown', 'keydown']) {
+      addEventListener(type, wake, true);
+    }
+    const shape = (at, duration, volume) => {
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(volume, at + 0.012);
+      gain.gain.setValueAtTime(volume, at + duration * 0.55);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+      gain.connect(ctx.destination);
+      return gain;
+    };
+    const tone = (from, to, duration, type, volume, delay = 0) => {
+      const at = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, at);
+      osc.frequency.exponentialRampToValueAtTime(to, at + duration);
+      osc.connect(shape(at, duration, volume));
+      osc.start(at);
+      osc.stop(at + duration);
+    };
+    const hiss = (type, from, to, duration, volume, delay = 0) => {
+      const at = ctx.currentTime + delay;
+      const source = ctx.createBufferSource();
+      source.buffer = noise;
+      source.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.setValueAtTime(from, at);
+      filter.frequency.exponentialRampToValueAtTime(to, at + duration);
+      source.connect(filter).connect(shape(at, duration, volume));
+      source.start(at, Math.random() * 0.5);
+      source.stop(at + duration);
+    };
+    const repeat = (count, make) => Array.from({ length: count }, (_, i) => i).forEach(make);
+    const sounds = {
+      troete: () => [466, 470, 588].forEach((f) => tone(f, f * 0.98, 0.7, 'sawtooth', 0.09)),
+      applaus: () => repeat(38, () => hiss('bandpass', 900 + Math.random() * 1600, 1100, 0.05, 0.22, Math.random() * 1.5)),
+      badumm: () => {
+        tone(190, 120, 0.13, 'triangle', 0.5);
+        tone(140, 80, 0.16, 'triangle', 0.5, 0.17);
+        hiss('highpass', 6000, 4500, 0.6, 0.2, 0.42);
+      },
+      posaune: () => {
+        [311, 294, 277].forEach((f, i) => tone(f, f * 0.97, 0.3, 'sawtooth', 0.12, i * 0.33));
+        tone(262, 208, 1, 'sawtooth', 0.13, 1);
+      },
+      falsch: () => [98, 104].forEach((f) => tone(f, f, 0.6, 'square', 0.1)),
+      tada: () => {
+        [392, 523, 659].forEach((f) => tone(f, f, 0.12, 'sawtooth', 0.06));
+        [523, 659, 784, 1047].forEach((f) => tone(f, f, 0.75, 'sawtooth', 0.06, 0.17));
+      },
+      sirene: () => repeat(3, (i) => {
+        tone(620, 980, 0.24, 'square', 0.07, i * 0.5);
+        tone(980, 620, 0.24, 'square', 0.07, i * 0.5 + 0.25);
+      }),
+      lachen: () => repeat(6, (i) => tone(520 - i * 26, 330 - i * 16, 0.12, 'triangle', 0.3, i * 0.15)),
+      pups: () => repeat(9, (i) => tone(118 - i * 6, 74 - i * 3, 0.075, 'sawtooth', 0.2, i * 0.062)),
+      grille: () => repeat(3, (i) => repeat(4, (j) => tone(4300, 4400, 0.035, 'sine', 0.09, i * 0.45 + j * 0.055))),
+      kuh: () => {
+        tone(150, 196, 0.3, 'sawtooth', 0.13);
+        tone(196, 122, 0.85, 'sawtooth', 0.13, 0.28);
+      },
+      gong: () => [131, 197, 331, 419].forEach((f, i) => tone(f, f * 0.99, 2 - i * 0.35, 'sine', 0.2 / (i + 1))),
+      ja: () => [660, 880].forEach((f, i) => tone(f, f, 0.12, 'triangle', 0.25, i * 0.1)),
+      nee: () => [330, 233].forEach((f, i) => tone(f, f, 0.2, 'square', 0.08, i * 0.18)),
+      pfiff: () => {
+        tone(1300, 2300, 0.16, 'sine', 0.18);
+        tone(2300, 1100, 0.3, 'sine', 0.18, 0.2);
+      },
+      tick: () => repeat(4, (i) => tone(i % 2 ? 900 : 1200, 800, 0.05, 'square', 0.08, i * 0.28)),
+      boing: () => tone(130, 620, 0.4, 'sine', 0.35),
+    };
+    return {
+      muted,
+      play(name) {
+        if (Object.hasOwn(sounds, name) && ctx?.state === 'running' && !muted() && !document.hidden) {
+          sounds[name]();
+        }
+      },
+    };
+  }
+
+  /** Chat of the lobby: a part of the lobby page, and in all games at the bottom left. */
   function createChat() {
-    const QUICK = ['👍 Ja!', '👎 Nee', '😂', 'Nice!', 'Hilfe!', 'Kommt her!', 'Wartet kurz', 'Nochmal!'];
+    const PHRASES = [['👍 Ja!', 'ja'], ['👎 Nee', 'nee'], ['😂', 'lachen'], ['Nice!', 'tada'], ['Hilfe!', 'sirene'], ['Kommt her!', 'pfiff'], ['Wartet kurz', 'tick'], ['Nochmal!', 'boing']];
+    const SOUNDS = [
+      ['📯 Tröte', 'troete'], ['👏 Applaus', 'applaus'], ['🥁 Ba-dumm-tss', 'badumm'], ['🎺 Wah-wah', 'posaune'], ['❌ Falsch', 'falsch'], ['🎉 Tada', 'tada'],
+      ['🤣 Haha', 'lachen'], ['💨 Pups', 'pups'], ['🦗 Stille', 'grille'], ['🐮 Muh', 'kuh'], ['🔔 Gong', 'gong'], ['🚨 Alarm', 'sirene'],
+    ];
+    const FRESH = 9000;
     const slot = document.getElementById('chat');
     const tools = document.getElementById('tools');
     if (!code || (!slot && !tools)) {
       return { show() {} };
     }
+    const shouts = createShouts();
     const known = new Set();
     let loaded = false;
     let unread = 0;
     let line = null;
+    let view = 'phrases';
     const box = element('div', '', slot ? 'chat' : 'chat over');
     const log = element('div', '', 'log');
     log.role = 'log';
     log.tabIndex = 0;
     log.ariaLabel = 'Nachrichten';
     log.append(element('p', 'Noch keine Nachrichten.', 'none'));
-    const quick = element('div', '', 'quick');
     const note = element('div', '', 'message');
     note.role = 'status';
     const form = document.createElement('form');
     const input = document.createElement('input');
     Object.assign(input, { maxLength: 200, placeholder: 'Nachricht an alle', autocomplete: 'off', enterKeyHint: 'send', ariaLabel: 'Nachricht an alle in der Lobby' });
     form.append(input, element('button', 'Senden'));
-    quick.append(...QUICK.map((text, index) => {
-      const node = element('button', text);
-      node.type = 'button';
-      node.dataset.quick = index + 1;
-      node.addEventListener('click', () => {
-        node.blur();
-        send(text);
-        toggle(false);
-      });
+
+    /** Buttons that send something right away, also with the number keys. */
+    function board(entries) {
+      const node = element('div', '', 'quick');
+      node.append(...entries.map(([text, sound], index) => {
+        const choice = element('button', text);
+        choice.type = 'button';
+        choice.dataset.quick = index < 10 ? (index + 1) % 10 : '';
+        choice.addEventListener('click', () => {
+          choice.blur();
+          send(text, sound);
+          // Several sounds in a row are half the fun, so the soundboard stays open.
+          if (view === 'phrases') {
+            toggle(false);
+          }
+        });
+        return choice;
+      }));
       return node;
-    }));
-    box.append(log, quick, form, note);
+    }
+
+    const idea = document.createElement('form');
+    idea.className = 'idea';
+    const wish = document.createElement('textarea');
+    Object.assign(wish, { maxLength: 500, rows: 3, placeholder: 'Was fehlt? Was nervt? Was wäre lustig?', ariaLabel: 'Deine Idee für die Spiele' });
+    idea.append(element('p', 'Geht direkt an den Admin, nicht in den Chat.'), wish, element('button', 'Idee abschicken'));
+    idea.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!wish.value.trim()) {
+        return;
+      }
+      const result = await post('wish', { text: wish.value, game: slot ? '' : room });
+      note.textContent = result.error || 'Danke, ist notiert!';
+      if (!result.error) {
+        wish.value = '';
+        setTimeout(() => {
+          note.textContent = '';
+        }, 4000);
+      }
+    });
+
+    const views = { phrases: ['Sprüche', board(PHRASES)], sounds: ['🔊 Sounds', board(SOUNDS)], idea: ['💡 Idee', idea] };
+    const tabs = element('div', '', 'chatTabs');
+    for (const [key, [title]] of Object.entries(views)) {
+      const tab = element('button', title);
+      tab.type = 'button';
+      tab.dataset.view = key;
+      tab.addEventListener('click', () => {
+        choose(key);
+        tab.blur();
+      });
+      tabs.append(tab);
+    }
+
+    function choose(key) {
+      view = key;
+      note.textContent = '';
+      for (const tab of tabs.children) {
+        tab.setAttribute('aria-pressed', String(tab.dataset.view === key));
+      }
+      for (const [name, [, node]] of Object.entries(views)) {
+        node.hidden = name !== key;
+      }
+      form.hidden = log.hidden = key === 'idea';
+      if (key === 'sounds' && shouts.muted()) {
+        note.textContent = 'Bei dir ist der Ton aus, die anderen hören es trotzdem.';
+      }
+    }
+
+    box.append(log, tabs, ...Object.values(views).map(([, node]) => node), form, note);
+    choose('phrases');
     const says = element('div', '', 'says');
     document.body.append(says);
 
-    async function send(text) {
-      const result = await post('say', { code, text });
+    async function send(text, sound = '') {
+      const result = await post('say', { code, text, sound });
       note.textContent = result.error;
-      if (result.error && !slot) {
-        bubble('', result.error);
+      if (result.error && !slot && box.hidden) {
+        bubble({ name: '', text: result.error }, true);
       }
       if (line?.readyState !== WebSocket.OPEN) {
         refresh(true);
@@ -337,13 +514,22 @@ export function runSocial() {
       return node;
     }
 
-    function bubble(name, text) {
-      const node = entry({ name, text });
+    /** Adds a line at the bottom left. The latest ones stay there, only less conspicuous after a while. */
+    function bubble(message, live) {
+      const node = entry(message);
       says.append(node);
-      while (says.children.length > 3) {
+      while (says.children.length > 5) {
         says.firstChild.remove();
       }
-      setTimeout(() => node.remove(), 6000);
+      if (live) {
+        node.className = 'fresh';
+        setTimeout(() => {
+          node.className = '';
+          if (!message.name) {
+            node.remove();
+          }
+        }, FRESH);
+      }
     }
 
     /** Adds messages that are not there yet; they can arrive twice, by the connection and by the regular updates. */
@@ -356,15 +542,14 @@ export function runSocial() {
         if (atEnd) {
           log.scrollTop = log.scrollHeight;
         }
-        if (live && !slot && box.hidden) {
-          bubble(message.name, message.text);
-          unread += message.who === data?.id ? 0 : 1;
+        if (!slot) {
+          bubble(message, live);
+        }
+        if (live) {
+          shouts.play(message.sound);
+          unread += slot || !box.hidden || message.who === data?.id ? 0 : 1;
         }
       }
-      showUnread();
-    }
-
-    function showUnread() {
       badge('#chatButton', unread);
     }
 
@@ -375,11 +560,28 @@ export function runSocial() {
       box.hidden = !open;
       if (open) {
         unread = 0;
-        showUnread();
+        badge('#chatButton', unread);
         log.scrollTop = log.scrollHeight;
       } else {
         input.blur();
+        wish.blur();
       }
+      place();
+    }
+
+    /** Keeps the chat above the bars of each game and out of the way of menus. */
+    function place() {
+      const visible = (selector) => [...document.querySelectorAll(selector)].map((node) => node.getBoundingClientRect()).filter(({ width, height }) => width > 0 && height > 0);
+      const { left, right } = says.getBoundingClientRect();
+      const reach = Math.max(right, left + Math.min(330, innerWidth * 0.6));
+      const bars = visible('#build, #dock, #tabs, #emotes, #brakeButton, #hint, #ready, #readyButton').filter((bar) => bar.left < reach && bar.top > innerHeight * 0.4);
+      const own = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-bottom')) || 0;
+      says.style.bottom = `${Math.max(24, own, ...bars.map((bar) => innerHeight - bar.top + 6))}px`;
+      says.hidden = !box.hidden;
+      says.classList.toggle('quiet', visible('#camp, .sheet, #tree, .overlay').some((menu) => menu.left < reach));
+      // The keyboard of phones covers the bottom of the page.
+      const seen = window.visualViewport;
+      box.style.bottom = seen ? `${Math.max(10, innerHeight - seen.height - seen.offsetTop + 10)}px` : '';
     }
 
     function listen() {
@@ -409,16 +611,18 @@ export function runSocial() {
       document.body.append(box);
       const opener = element('button', '💬', 'tool');
       opener.id = 'chatButton';
-      opener.ariaLabel = opener.title = 'Chat (Taste C)';
+      opener.ariaLabel = opener.title = 'Chat (Taste C), Sounds (Taste V)';
       opener.addEventListener('click', () => {
         toggle(box.hidden);
         opener.blur();
       });
       tools.prepend(opener);
+      setInterval(place, 400);
+      window.visualViewport?.addEventListener('resize', place);
       // Before the games, because they use the same keys.
       addEventListener('keydown', (event) => {
-        const typing = event.target instanceof HTMLInputElement;
-        if (event.ctrlKey || event.metaKey || event.altKey || (typing && event.target !== input)) {
+        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+        if (event.ctrlKey || event.metaKey || event.altKey || (typing && !box.contains(event.target))) {
           return;
         }
         if (typing) {
@@ -428,15 +632,20 @@ export function runSocial() {
           }
           return;
         }
-        const choice = /^(?:Digit|Numpad)([1-8])$/.exec(event.code);
-        if (event.code === 'KeyC' && !event.repeat) {
-          toggle(box.hidden);
+        const choice = /^(?:Digit|Numpad)(\d)$/.exec(event.code);
+        const wanted = { KeyC: 'phrases', KeyV: 'sounds' }[event.code];
+        if (wanted && !event.repeat) {
+          const close = !box.hidden && view === wanted;
+          choose(wanted);
+          toggle(!close);
         } else if (!box.hidden && event.code === 'Escape') {
           toggle(false);
-        } else if (!box.hidden && event.code === 'Enter') {
-          input.focus();
+        } else if (!box.hidden && event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+          (view === 'idea' ? wish : input).focus();
         } else if (!box.hidden && choice) {
-          quick.children[choice[1] - 1].click();
+          if (!event.repeat) {
+            views[view][1].querySelector(`[data-quick="${choice[1]}"]`)?.click();
+          }
         } else {
           return;
         }

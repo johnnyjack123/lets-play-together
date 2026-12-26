@@ -345,7 +345,7 @@ export function runClient(createNetcode, motion) {
         location.reload();
       }
       build = message.build;
-      $('lobby').textContent = `Lobby von ${message.lobby}`;
+      $('lobby').textContent = `Lobby von ${message.lobby}, Schwierigkeit: ${message.level}`;
     } else if (message.t === 'you') {
       myId = message.id;
       $('join').hidden = true;
@@ -413,7 +413,9 @@ export function runClient(createNetcode, motion) {
     $('champion').style.color = COLORS[data.ranking[0].color];
     $('ranking').replaceChildren(...data.ranking.slice(0, 5).map((p, i) => {
       const row = document.createElement('li');
-      row.append(element('span', `${i + 1}.`), dot(p.color), element('span', p.name), element('b', p.score));
+      const name = element('span', p.name);
+      name.append(element('small', p.note));
+      row.append(element('span', `${i + 1}.`), dot(p.color), name, element('b', p.score));
       return row;
     }));
     const titles = {

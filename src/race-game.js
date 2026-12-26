@@ -267,7 +267,7 @@ export class RaceGame extends Roster {
     this.phase = 'podium';
     this.phaseTime = 12;
     this.podium = {
-      ranking: this.ranking(),
+      ranking: this.ranking(({ stats }) => `${stats.hits} ${stats.hits === 1 ? 'Abschuss' : 'Abschüsse'}, ${stats.items} Items, ${stats.walls} Mal Leitplanke`),
       awards: [
         ...this.award('hits', (name, n) => `Verkehrsrowdy: ${name} (${n} Abschüsse)`),
         ...this.award('walls', (name, n) => `Leitplanken-Poet: ${name} (${n} Mal gestreichelt)`),
@@ -313,7 +313,7 @@ export class RaceGame extends Roster {
     // Slower cars get a little help, so the field stays together.
     const leader = order[0].finished ? p.dist : order[0].dist;
     let top = TOP_SPEED * (1 + clamp((leader - p.dist) / 900, 0, 0.12));
-    top *= (p.bot ? p.skill : 1) * (p.draft ? 1.07 : 1) * (p.small > 0 ? 0.65 : 1);
+    top *= (p.bot ? p.skill + [-0.13, 0, 0.055, 0.11][this.difficulty] : 1) * (p.draft ? 1.07 : 1) * (p.small > 0 ? 0.65 : 1);
     if (Math.abs(p.d) > ROAD && p.boost <= 0) {
       top *= 0.55;
     }

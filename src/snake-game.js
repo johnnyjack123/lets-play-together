@@ -221,7 +221,7 @@ export class SnakeGame extends Roster {
     this.phase = 'podium';
     this.phaseTime = 11;
     this.podium = {
-      ranking: this.ranking(),
+      ranking: this.ranking(({ stats }) => `${stats.kills} erledigt, ${stats.deaths} Mal verheddert`),
       awards: [
         ...this.award('kills', (name, n) => `Würgeschlange: ${name} (${n} erledigt)`),
         ...this.award('longest', (name, n) => `Längstes Elend: ${name} (${(n / 100).toFixed(1).replace('.', ',')} Meter)`),
@@ -448,7 +448,7 @@ export class SnakeGame extends Roster {
     if (p.think > 0) {
       return;
     }
-    p.think = 0.09 + this.random() * 0.08;
+    p.think = (0.09 + this.random() * 0.08) * [2.4, 1, 0.75, 0.55][this.difficulty];
     let goal = p.angle;
     let best = 0;
     const consider = (x, y, value) => {
@@ -484,7 +484,7 @@ export class SnakeGame extends Roster {
         choice = angle;
       }
     }
-    choice += (this.random() - 0.5) * 0.25;
+    choice += (this.random() - 0.5) * [0.8, 0.25, 0.15, 0.05][this.difficulty];
     p.ix = Math.cos(choice);
     p.iy = Math.sin(choice);
     p.boost = p.length > 320 && lowest < 1 && this.random() < 0.18;

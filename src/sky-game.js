@@ -1,3 +1,4 @@
+import { Tally } from './tally.js';
 import { Roster } from './roster.js';
 
 const LEGS = 12;
@@ -123,6 +124,9 @@ const DILEMMAS = [
   }], ['Kurs halten', () => 'Der Mond ruft']],
 ];
 
+/** What the statistics count; `heat`, `scrap`, `repair` and `leaks` belong to the other stations. */
+const COUNTERS = ['damage', 'kills', 'heat', 'scrap', 'repair', 'leaks', 'done'];
+
 /**
  * Cooperative journey to the moon in a junk airship. Four stations with different tasks, one
  * shared purse and hard choices keep money scarce: a full journey pays for about half of all upgrades.
@@ -146,6 +150,9 @@ export class SkyGame extends Roster {
     this.time = 0;
     this.events = [];
     this.nextThing = 1;
+    /** Who has contributed what. @type {Tally} */
+    this.tally = new Tally(COUNTERS, saved?.tally);
+    const { run: counted } = this.tally;
     this.startJourney();
     const run = saved?.run;
     if (run && number(run.leg, -1) >= 0) {
@@ -155,19 +162,23 @@ export class SkyGame extends Roster {
       this.maxHull = this.hullLimit();
       this.hull = Math.max(20, Math.min(this.maxHull, number(run.hull, this.maxHull)));
       this.saved = run.saved === true;
+      this.journey = counted;
       this.openDock();
     }
+    this.tally.begin(this.journey);
   }
 
   /**
    * Adds a player to the crew.
    *
    * @param {string} name - Display name.
+   * @param {{token?: string}} [options] - Permanent token, so the statistics recognize the player.
    * @returns {any | null} The new player, or `null` if the ship is full.
    */
-  addPlayer(name) {
+  addPlayer(name, { token = '' } = {}) {
     const p = this.createPlayer(name);
     if (p) {
+      p.tally = this.tally.enter(token || `gast:${p.name}`, p.name);
       const free = STATIONS.find((s) => ![...this.players.values()].some((o) => o.station === s)) ?? 'angel';
       Object.assign(p, { station: free, tired: { ofen: 0, angel: 0, werk: 0, kanone: 0 }, wait: 0, active: 0, vote: null, ready: false, done: 0 });
     }
@@ -265,7 +276,7 @@ export class SkyGame extends Roster {
       t: 'info', bots: false, phase: this.phase, leg: this.leg, legs: LEGS, route: this.route, tier: this.tier, best: this.best,
       up: this.up, perks: this.perks, offers: this.offers.map((id) => [id, this.priceOf(id)]), choices: this.choices ?? [],
       dilemma: this.event?.kind === 'choice' ? [this.event.data[0], this.event.data[1][0], this.event.data[2][0]] : null,
-      won: this.won, reached: this.leg,
+      won: this.won, reached: this.leg, awards: this.phase === 'over' ? this.awards : [],
       players: [...this.players.values()].map((p) => ({
         id: p.id, name: p.name, color: p.color, bot: false, score: 0, station: p.station, vote: p.vote, ready: p.ready,
       })),
@@ -298,7 +309,7 @@ export class SkyGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { tier: this.tier, best: this.best, perks: this.perks, run: this.harbor };
+    return { tier: this.tier, best: this.best, perks: this.perks, run: this.harbor, tally: this.tally.save() };
   }
 
   clean(levels, known) {
@@ -330,6 +341,7 @@ export class SkyGame extends Roster {
   }
 
   startJourney() {
+    this.journey = `j${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     this.up = {};
     this.leg = 0;
     this.scrap = 20 + this.perk('kasse') * 10;
@@ -451,7 +463,7 @@ export class SkyGame extends Roster {
     const speed = (0.35 + this.heat * 0.01) * (1 + this.lv('turbine') * 0.12);
     this.progress = Math.min(boss ? 0.95 : 1, this.progress + (speed * dt) / (LEG_SECONDS * length));
 
-    const hard = 1 + this.tier * 0.09;
+    const hard = (1 + this.tier * 0.09) * [0.65, 1, 1.35, 1.75][this.difficulty];
     this.budget += threat * (BASE_THREAT + this.leg * MORE_THREAT) * crowd * hard * dt;
     while (this.budget > 0) {
       const kind = this.weighted(chances);
@@ -555,8 +567,11 @@ export class SkyGame extends Roster {
     this.events.push(['hurt', Math.round(amount), by]);
   }
 
+  /** Repairs the ship and returns how much of it was needed. */
   heal(amount) {
+    const before = this.hull;
     this.hull = Math.min(this.maxHull, this.hull + amount);
+    return this.hull - before;
   }
 
   earn(amount, text) {
@@ -599,6 +614,8 @@ export class SkyGame extends Roster {
     const power = this.strength(p);
     p.active = 2.5;
     p.done++;
+    this.tally.add(p.tally, 'done', 1);
+    const { heat, scrap } = this;
     if (p.station === 'ofen') {
       p.wait = 0.4;
       this.heat = Math.max(0, Math.min(100, this.heat + (good === 0 ? -3 : (good === 1 ? 6 : 9.5) * power * (1 + this.lv('balg') * 0.25))));
@@ -616,7 +633,9 @@ export class SkyGame extends Roster {
     } else if (p.station === 'werk') {
       p.wait = 0.8;
       const fixed = this.leaks.shift();
-      this.heal((fixed ? 2 : 3.5) * power * (1 + this.lv('tape') * 0.4) * (1 + this.perk('griff') * 0.12));
+      this.tally.add(p.tally, 'leaks', fixed ? 1 : 0);
+      const repaired = this.heal((fixed ? 2 : 3.5) * power * (1 + this.lv('tape') * 0.4) * (1 + this.perk('griff') * 0.12));
+      this.tally.add(p.tally, 'repair', repaired);
       this.events.push(['fix', p.id, fixed ? 1 : 0]);
     } else {
       p.wait = 0.5 * 0.8 ** this.lv('lader') - 0.03;
@@ -624,18 +643,22 @@ export class SkyGame extends Roster {
       if (target) {
         const damage = power * (1 + this.lv('kugel') * 0.5) * (1 + this.perk('auge') * 0.1);
         this.events.push(['shot', p.id, target.id]);
-        this.shoot(target, damage);
+        this.shoot(target, damage, p);
         const second = this.enemies.find((e) => e.id !== id);
         if (this.lv('splitter') && second) {
-          this.shoot(second, damage * 0.4 * this.lv('splitter'));
+          this.shoot(second, damage * 0.4 * this.lv('splitter'), p);
         }
       }
     }
+    this.tally.add(p.tally, 'heat', this.heat - heat);
+    this.tally.add(p.tally, 'scrap', this.scrap - scrap);
   }
 
-  shoot(target, damage) {
+  shoot(target, damage, p) {
+    this.tally.add(p.tally, 'damage', Math.min(damage, target.hp));
     target.hp -= damage;
     if (target.hp <= 0) {
+      this.tally.add(p.tally, 'kills', 1);
       this.enemies.splice(this.enemies.indexOf(target), 1);
       this.scrap += this.lv('kopf') * this.share();
       this.events.push(['kill', target.id, target.type]);
@@ -681,6 +704,12 @@ export class SkyGame extends Roster {
 
   endJourney(won) {
     this.phase = 'over';
+    this.awards = [
+      ...this.tally.award('damage', (name, n) => `💥 Kanonenkugel: ${name} mit ${n} Schaden`),
+      ...this.tally.award('heat', (name, n) => `🔥 Heizer: ${name} mit ${n} Grad`),
+      ...this.tally.award('scrap', (name, n) => `🎣 Schrottsammler: ${name} mit ${n} Schrott`),
+      ...this.tally.award('repair', (name, n) => `🔧 Klebeband-Profi: ${name} mit ${n} Rumpf`),
+    ];
     this.won = won;
     this.timer = 18;
     this.enemies = [];
@@ -705,5 +734,6 @@ export class SkyGame extends Roster {
       this.events.push(['perk', id]);
     }
     this.startJourney();
+    this.tally.begin(this.journey);
   }
 }

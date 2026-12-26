@@ -3,9 +3,10 @@
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
  * @param {(options: any) => any} createKit - Shared browser toolkit.
+ * @param {(kit: any, options: any) => any} createStats - Window with the contributions of everybody.
  * @param {{UPGRADES: any, PERKS: any, ROUTES: any}} rules - Texts and prices shared with the server.
  */
-export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
+export function runSky(createKit, createStats, { UPGRADES, PERKS, ROUTES }) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
@@ -44,6 +45,7 @@ export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
     room: 'hoeher',
     champion: '',
     names: ['Käpt’n Rost', 'Schraubi', 'Heißluft-Heidi', 'Propella', 'Zeppelina', 'Bruchpilot', 'Wolke 7', 'Ballonius'],
+    onMessage: (message) => stats.onMessage(message),
     onInfo: () => renderInfo(),
     onJoin() {
       $('game').hidden = false;
@@ -51,6 +53,15 @@ export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
     },
   });
   const { $, colorOf, nameOf } = kit;
+  const stats = createStats(kit, {
+    title: 'Wer schuftet hier eigentlich?', periods: ['Diese Reise', 'Reise davor', 'Gesamt'],
+    metrics: [[0, 'Schaden'], [2, 'Heizen'], [3, 'Schrott'], [4, 'Reparatur']],
+    describe: ([damage, kills, heat, scrap, repair, leaks, done], format) => [
+      `Kanone: ${format(damage)} Schaden, ${format(kills)} Gegner abgeschossen`,
+      `Ofen: ${format(heat)} Grad, Angel: ${format(scrap)} Schrott`,
+      `Werkbank: ${format(repair)} Rumpf, ${format(leaks)} Lecks geflickt. Handgriffe: ${format(done)}`,
+    ],
+  });
   const canvas = $('stage');
   const ctx = canvas.getContext('2d');
   Object.assign(kit.effects, {
@@ -269,7 +280,7 @@ export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
       time.id = 'dockTimer';
       const intro = kit.element('p', won ? `Unfassbar. Reise ${tier + 1} wird etwas schwieriger. Neustart in ` : 'Aus den Trümmern baut ihr ein neues Schiff. Neustart in ');
       intro.append(time);
-      parts.push(head, intro);
+      parts.push(head, intro, ...kit.info.awards.map((line) => kit.element('p', line)));
       if (choices.length > 0) {
         parts.push(kit.element('h3', 'Sucht euch ein Andenken aus, es bleibt für immer'));
         choices.forEach((id, i) => {
@@ -287,6 +298,8 @@ export function runSky(createKit, { UPGRADES, PERKS, ROUTES }) {
     if (Object.keys(perks ?? {}).length > 0) {
       parts.push(kit.element('h3', 'Andenken'), kit.element('p', owned(PERKS, perks)));
     }
+    const counters = card('📊', 'Statistik', 'Wer hat wie viel Schaden gemacht, geheizt und geflickt?', '', stats.open);
+    parts.splice(kit.info.phase === 'dock' ? parts.length : 2, 0, counters);
     sheet.replaceChildren(...parts);
     sheet.scrollTop = scroll;
     if (state) {

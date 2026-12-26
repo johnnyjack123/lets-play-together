@@ -374,7 +374,8 @@ export class BandGame extends Roster {
         // Never ask for something that is already playing or was wanted a moment ago.
         const open = WISHES.filter((w) => w !== this.lastWish && (w.live || !w.check(this, { style: this.style })));
         const chosen = open[Math.floor(this.random() * open.length)];
-        this.wish = { ...chosen, time: chosen.live ? 35 : 50, left: chosen.live ? 35 : 50, held: 0, pads: 0, applause: 0, style: this.style };
+        const time = Math.round((chosen.live ? 35 : 50) * [1.6, 1, 0.75, 0.55][this.difficulty]);
+        this.wish = { ...chosen, time, left: time, held: 0, pads: 0, applause: 0, style: this.style };
         this.lastWish = chosen;
         for (const p of this.players.values()) {
           p.placed = 0;
@@ -387,11 +388,11 @@ export class BandGame extends Roster {
     // The loop has to be heard for a moment before it counts.
     wish.held = wish.check(this, wish) ? wish.held + dt / (wish.live ? 0.05 : 2.5) : 0;
     if (wish.held >= 1) {
-      const amount = this.gain(0.12 + 0.08 * (wish.left / wish.time));
+      const amount = this.gain((0.12 + 0.08 * (wish.left / wish.time)) * [0.8, 1, 1.3, 1.7][this.difficulty]);
       this.hype = Math.min(1, this.hype + 0.28);
       this.events.push(['wish', amount]);
     } else if (wish.left <= 0) {
-      const lost = Math.min(this.fans - VENUES[this.venue()], Math.ceil(this.fans * 0.03));
+      const lost = Math.min(this.fans - VENUES[this.venue()], Math.ceil(this.fans * [0, 0.03, 0.05, 0.08][this.difficulty]));
       this.fans -= lost;
       this.events.push(['boo', lost]);
     } else {

@@ -1,3 +1,4 @@
+import { DIFFICULTIES, NORMAL } from './difficulty.js';
 import { randomInt } from 'node:crypto';
 
 /** Games that can be played in a lobby, by room name, with title, color and a short text for the players. */
@@ -15,6 +16,7 @@ export const GAME_NAMES = Object.fromEntries(Object.entries(GAMES).map(([id, { t
 const ACCESS = ['friends', 'invite'];
 const MAX_SAVES = 12;
 const MAX_NEWS = 40;
+const MAX_WISHES = 10;
 const MAX_FRIENDS = 200;
 // Without characters that are easily confused.
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -41,6 +43,8 @@ export class Social {
       CREATE TABLE IF NOT EXISTS social_saves (id TEXT PRIMARY KEY, owner TEXT NOT NULL, game TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, chosen INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS social_players (save TEXT NOT NULL, user TEXT NOT NULL, PRIMARY KEY (save, user));
       CREATE TABLE IF NOT EXISTS social_news (id INTEGER PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS social_levels (lobby TEXT NOT NULL, game TEXT NOT NULL, level INTEGER NOT NULL, PRIMARY KEY (lobby, game));
+      CREATE TABLE IF NOT EXISTS social_wishes (id INTEGER PRIMARY KEY, user TEXT NOT NULL, game TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS social_news_user ON social_news (user);
       UPDATE social_lobbies SET access = 'friends' WHERE access NOT IN ('friends', 'invite');
     `);
@@ -135,12 +139,13 @@ export class Social {
   /**
    * Everything the administrator sees.
    *
-   * @returns {{open: boolean, invites: string[], accounts: {id: string, name: string, since: string, admin: boolean}[]}} Settings, and the codes nobody has used yet, newest first.
+   * @returns {{open: boolean, invites: string[], wishes: {id: number, name: string, game: string, text: string, at: number}[], accounts: {id: string, name: string, since: string, admin: boolean}[]}} Settings, and the codes nobody has used yet, newest first.
    */
   adminView() {
     return {
       open: this.signupOpen(),
       accounts: this.all('SELECT id, name, createdAt FROM user ORDER BY name COLLATE NOCASE').map((row) => ({ id: row.id, name: row.name, since: row.createdAt, admin: this.isAdmin(row.id) })),
+      wishes: this.all('SELECT w.id, u.name, w.game, w.text, w.at FROM social_wishes w JOIN user u ON u.id = w.user ORDER BY w.id DESC').map((row) => ({ ...row })),
       invites: this.all('SELECT code FROM social_invites WHERE used IS NULL ORDER BY created DESC, rowid DESC').map((row) => row.code),
     };
   }
@@ -148,7 +153,7 @@ export class Social {
   /**
    * Changes a setting of the server. The caller has to check `isAdmin` first.
    *
-   * @param {string} action - `signup`, `invite` or `uninvite`.
+   * @param {string} action - `signup`, `invite`, `uninvite`, or `done` and `drop` for an idea.
    * @param {any} data - Decoded request body.
    * @returns {string} Error code, empty on success.
    */
@@ -160,6 +165,12 @@ export class Social {
         return 'TOO_MANY';
       }
       this.run('INSERT INTO social_invites (code, created) VALUES (?, ?)', randomCode(10), Date.now());
+    } else if (action === 'done' || action === 'drop') {
+      const wish = this.get('SELECT user FROM social_wishes WHERE id = ?', Number(data?.id) || 0);
+      this.run('DELETE FROM social_wishes WHERE id = ?', Number(data?.id) || 0);
+      if (wish && action === 'done' && !this.isAdmin(wish.user)) {
+        this.notify(wish.user, 'done', this.setting('admin'));
+      }
     } else if (action === 'uninvite') {
       this.run('DELETE FROM social_invites WHERE code = ? AND used IS NULL', String(data?.code));
     } else {
@@ -191,8 +202,10 @@ export class Social {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.run('DELETE FROM social_members WHERE user = ? OR lobby IN (SELECT code FROM social_lobbies WHERE owner = ?)', id, id);
+      this.run('DELETE FROM social_levels WHERE lobby IN (SELECT code FROM social_lobbies WHERE owner = ?)', id);
       this.run('DELETE FROM social_lobbies WHERE owner = ?', id);
       this.run('DELETE FROM social_news WHERE user = ? OR who = ?', id, id);
+      this.run('DELETE FROM social_wishes WHERE user = ?', id);
       this.run('DELETE FROM social_players WHERE user = ? OR save IN (SELECT id FROM social_saves WHERE owner = ?)', id, id);
       this.run('DELETE FROM social_saves WHERE owner = ?', id);
       this.run('DELETE FROM social_friends WHERE a = ? OR b = ?', id, id);
@@ -312,14 +325,39 @@ export class Social {
       .map((row) => ({ id: row.id, name: row.name, state: known.get(row.id) ?? '' }));
   }
 
+  /* ---------- Ideas ---------- */
+
+  /**
+   * Keeps an idea for the games until the administrator has dealt with it.
+   *
+   * @param {string} id - Account id of the author.
+   * @param {unknown} text - The idea, at most 500 characters are kept.
+   * @param {unknown} game - Game it came from; anything unknown counts as general.
+   * @returns {string} Error code, empty on success.
+   */
+  addWish(id, text, game) {
+    const clean = [...(typeof text === 'string' ? text : '').replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 500).join('');
+    if (!clean) {
+      return 'BROKEN';
+    }
+    if (this.get('SELECT count(*) AS n FROM social_wishes WHERE user = ?', id).n >= MAX_WISHES) {
+      return 'TOO_MANY_WISHES';
+    }
+    this.run('INSERT INTO social_wishes (user, game, text, at) VALUES (?, ?, ?, ?)', id, typeof game === 'string' && Object.hasOwn(GAME_NAMES, game) ? game : '', clean, Date.now());
+    if (!this.isAdmin(id)) {
+      this.notify(this.setting('admin'), 'wish', id);
+    }
+    return '';
+  }
+
   /* ---------- News ---------- */
 
   /**
    * Tells an account that something has happened. The same news from the same person only counts once.
    *
    * @param {string} user - Account that gets the news.
-   * @param {'asked' | 'accepted' | 'invited' | 'joined'} kind - Friend request, accepted request, invitation to a lobby,
-   *   or, for the administrator, a new account with an invitation code.
+   * @param {'asked' | 'accepted' | 'invited' | 'joined' | 'wish' | 'done'} kind - Friend request, accepted request, invitation to a lobby,
+   *   for the administrator a new account with an invitation code or a new idea, or an idea that has been put into practice.
    * @param {string} who - Account that caused it.
    */
   notify(user, kind, who) {
@@ -436,6 +474,17 @@ export class Social {
       .map((row) => ({ ...row }));
   }
 
+  /**
+   * Difficulty that the host has chosen for a game.
+   *
+   * @param {string} code - Lobby code.
+   * @param {string} game - Name of the game.
+   * @returns {number} Index in `DIFFICULTIES`.
+   */
+  levelOf(code, game) {
+    return this.get('SELECT level FROM social_levels WHERE lobby = ? AND game = ?', code, game)?.level ?? NORMAL;
+  }
+
   /** Notes the place of somebody in a lobby. */
   setPlace(code, id, state) {
     this.run('INSERT INTO social_members VALUES (?, ?, ?) ON CONFLICT (lobby, user) DO UPDATE SET state = excluded.state', code, id, state);
@@ -506,7 +555,7 @@ export class Social {
    * Changes a lobby. Only for the owner.
    *
    * @param {string} id - Account id.
-   * @param {string} action - `game` with the next game, `access` with who may enter, or `kick` with the `id` of a guest.
+   * @param {string} action - `game` with the next game, `access` with who may enter, `level` with the difficulty of the chosen game, or `kick` with the `id` of a guest.
    * @param {any} data - `code` of the lobby and the value.
    * @returns {string} Error code, empty on success.
    */
@@ -519,6 +568,8 @@ export class Social {
       this.run('UPDATE social_lobbies SET game = ? WHERE code = ?', data.game, lobby.code);
     } else if (action === 'access' && ACCESS.includes(data.access)) {
       this.run('UPDATE social_lobbies SET access = ? WHERE code = ?', data.access, lobby.code);
+    } else if (action === 'level' && Number.isInteger(data.level) && DIFFICULTIES[data.level]) {
+      this.run('INSERT INTO social_levels VALUES (?, ?, ?) ON CONFLICT (lobby, game) DO UPDATE SET level = excluded.level', lobby.code, lobby.game, data.level);
     } else if (action === 'kick' && typeof data.id === 'string' && this.areFriends(id, data.id)) {
       this.setPlace(lobby.code, data.id, 'banned');
     } else {

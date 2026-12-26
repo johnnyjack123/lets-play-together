@@ -73,3 +73,37 @@ test('sky: an idle crew crashes, progress survives a restart', () => {
   assert.ok(a);
   assert.doesNotThrow(() => new SkyGame({ tier: 'x', perks: { nope: 2, kasse: 99 }, run: { leg: 1e9, up: null, hull: 'a' } }).info());
 });
+
+test('statistics count the work at every station and start again with the next journey', () => {
+  let game = new SkyGame(null, () => 0.5);
+  const a = game.addPlayer('A', { token: 'user:a' });
+  const of = (g, period = 'run') => g.tally.list(g.players.values())[0][period];
+  game.receive(a.id, { t: 'ready' });
+  game.startLeg('ruhe');
+  const work = (station, q, id) => {
+    a.station = station;
+    a.wait = 0;
+    game.receive(a.id, { t: 'work', q, id });
+  };
+  game.enemies = [{ id: 7, type: 'bird', hp: 0.5, max: 2, age: 0, lane: 0 }];
+  work('kanone', 0, 7);
+  game.hull = game.maxHull - 1;
+  game.leaks = [{ id: 1, x: 0, fire: false }];
+  work('werk');
+  game.heat = 97;
+  work('ofen', 2);
+  work('ofen', 0);
+  const scrap = game.scrap;
+  work('angel', 2);
+  const values = of(game);
+  assert.deepEqual(values.slice(0, 3), [0.5, 1, 3], 'nothing beyond what was needed counts');
+  assert.ok(Math.abs(values[3] - (game.scrap - scrap)) < 0.06);
+  assert.deepEqual(values.slice(4), [1, 1, 5]);
+  game.endJourney(false);
+  assert.match(game.info().awards.join(), /Heizer: A mit 3 Grad/);
+  game.finishJourney();
+  assert.deepEqual([of(game)[1], of(game, 'last')[1], of(game, 'total')[1]], [0, 1, 1]);
+  game = new SkyGame(JSON.parse(JSON.stringify(game.save())));
+  game.addPlayer('A', { token: 'user:a' });
+  assert.equal(of(game, 'total')[1], 1);
+});
