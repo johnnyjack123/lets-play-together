@@ -46,7 +46,7 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #undo { flex: none; padding: 0 12px !important; } #copy { flex: 0 1 46px !important; font-size: 19px !important; }
 
 #work { grid-area: work; position: relative; min-height: 0; }
-.sheetPage { position: absolute; inset: 0; display: grid; gap: 7px; align-content: start; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.sheetPage { position: absolute; inset: 0; display: grid; gap: 7px; align-content: start; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-color: #4a3f8a transparent; }
 .tiles { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 5px; }
 .split { display: grid; gap: 7px; } .split > div { display: grid; gap: 7px; align-content: start; min-width: 0; }
 
@@ -81,7 +81,11 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #pads small { font-size: 13px; margin-top: 3px; }
 #pads button:active { transform: scale(.95); }
 
-#slots { --n: 5; } #slots button { min-height: 54px; font-size: 18px; font-weight: 800; } #slots .now { box-shadow: inset 0 -5px 0 #fff; }
+#slots, .grips { --n: 5; } #slots button { min-height: 54px; font-size: 18px; font-weight: 800; } #slots .now { box-shadow: inset 0 -5px 0 #fff; }
+#gripBar { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); } #desk #gripBar button { font-size: 13px; } .tiles[hidden], #desk h2[hidden], .grips figure[hidden] { display: none; }
+.grips figure { margin: 0; padding: 5px 2px 6px; border-radius: 12px; background: #17123a; text-align: center; min-width: 0; } .grips .now { box-shadow: inset 0 0 0 2px #fff; }
+.grips b { font-size: 14px; } .grips small { display: block; font: 700 12px/1 Consolas, monospace; letter-spacing: 1px; color: #c3bde6; }
+.grips svg { display: block; width: 100%; height: 104px; margin: 2px auto; color: #a79fd6; } .grips text { font: 700 9px Bahnschrift, sans-serif; fill: #fff; text-anchor: middle; } .grips .dot { fill: #ffd84a; } .grips .open { fill: none; stroke: #fff; }
 #scale button { min-height: 50px; font-size: 16px; font-weight: 700; } #scale .fits { box-shadow: inset 0 0 0 2px #ffd84a; }
 #keyList button { min-height: 38px; } #order { min-height: 42px; } #order p { font-size: 14px; color: #c3bde6; grid-column: 1 / -1; align-self: center; }
 #order .now { box-shadow: inset 0 -5px 0 #ff3d8b; }
@@ -110,7 +114,7 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 @media (min-width: 1100px) and (min-height: 520px) {
   #desk { width: min(1500px, 100vw); grid-template: 'mix parts' auto 'mix work' minmax(0, 1fr) 'mix menu' auto / 330px minmax(0, 1fr); gap: 8px 14px; }
   #desk #mix { grid-area: mix; grid-template-rows: repeat(5, minmax(0, 1fr)) auto; }
-  #menu .players, #menu [data-page=mix] { display: none; } #menu .pages { grid-template-columns: repeat(4, 1fr); } #slots { --n: 9; } .strip { grid-template-columns: 104px minmax(0, 1fr); }
+  #menu .players, #menu [data-page=mix] { display: none; } #menu .pages { grid-template-columns: repeat(4, 1fr); } #slots, .grips { --n: 9; } .strip { grid-template-columns: 104px minmax(0, 1fr); }
 }
 @media (hover: hover) and (min-width: 1100px) { #desk kbd { display: inline; margin-left: 5px; } }
 @media (max-height: 519px) {

@@ -5,8 +5,9 @@
  * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {(audio: BaseAudioContext, out: AudioNode, tools: any) => any} createBand - Synthesizer.
  * @param {any} tools - Result of `bandTools`.
+ * @param {(tools: any) => any} bandGrips - Fingerings of the chords.
  */
-export function runBand(createKit, createBand, tools) {
+export function runBand(createKit, createBand, tools, bandGrips) {
   const TAU = Math.PI * 2;
   const { STEPS, STYLES, QUALITIES, SCALE, PROGRESSIONS, KEYS } = tools;
   const TRACKS = {
@@ -541,6 +542,64 @@ export function runBand(createKit, createBand, tools) {
   const part = () => kit.info.parts.find(({ id }) => id === kit.info.active);
   const setChords = (prog, bars = part().bars) => kit.send({ t: 'chords', part: kit.info.active, prog, bars });
   const change = (value) => setChords(part().prog.map((x, i) => (i === chosen ? { ...x, ...value } : x)));
+
+  /** Below the progression: how to play its chords on real instruments. Everybody chooses their own, so it stays in the browser. */
+  function gripRows(box) {
+    const { INSTRUMENTS, gripOf, gripText, gripPicture } = bandGrips(tools);
+    const [state, ...saved] = (kit.store.get('localStorage', 'rs-grips') || 'off ukulele').split(' ');
+    let showing = state === 'on';
+    const wanted = new Set(saved.filter((name) => Object.hasOwn(INSTRUMENTS, name)));
+    const bar = make('div', box, 'tiles');
+    bar.id = 'gripBar';
+    const toggle = (action) => () => {
+      action();
+      kit.store.set('localStorage', 'rs-grips', [showing ? 'on' : 'off', ...wanted].join(' '));
+      render();
+    };
+    const opener = button(bar, '', toggle(() => {
+      showing = !showing;
+      if (wanted.size === 0) {
+        wanted.add('ukulele');
+      }
+    }));
+    refresh(() => {
+      text(opener.firstElementChild, showing ? 'Tabs ausblenden' : 'Tabs anzeigen');
+      press(opener, showing);
+    });
+    for (const [name, [icon, label]] of Object.entries(INSTRUMENTS)) {
+      const node = button(bar, `${icon} ${label}`, toggle(() => (wanted.has(name) ? wanted.delete(name) : wanted.add(name))));
+      const heading = make('h2', box);
+      heading.append(label);
+      const row = make('div', box, 'tiles grips');
+      const cells = Array.from({ length: 8 }, () => {
+        const cell = make('figure', row);
+        cell.append(kit.element('b', ''), kit.element('div', ''), kit.element('small', ''));
+        return cell;
+      });
+      refresh(() => {
+        node.hidden = !showing;
+        press(node, wanted.has(name));
+        heading.hidden = row.hidden = !showing || !wanted.has(name);
+        if (row.hidden) {
+          return;
+        }
+        const { prog } = part();
+        cells.forEach((cell, i) => {
+          cell.hidden = i >= prog.length;
+          if (!prog[i]) {
+            return;
+          }
+          const grip = gripOf(name, kit.info.key + prog[i].d, prog[i].q);
+          const [chord, picture, frets] = cell.children;
+          text(chord, tools.chordName(prog[i], kit.info.key));
+          if (frets.textContent !== gripText(grip)) {
+            picture.innerHTML = gripPicture(name, grip);
+            text(frets, gripText(grip));
+          }
+        });
+      });
+    }
+  }
   {
     const box = $('chords');
     const slots = make('div', box, 'tiles');
@@ -567,6 +626,7 @@ export function runBand(createKit, createBand, tools) {
     refresh(() => {
       add.hidden = part().prog.length >= 8;
     });
+    gripRows(box);
     const halves = make('div', box, 'split');
     const left = make('div', halves);
     const right = make('div', halves);
@@ -988,7 +1048,9 @@ export function runBand(createKit, createBand, tools) {
     if (mark !== marked) {
       marked = mark;
       PARTS.forEach((id, i) => $('partList').children[i].classList.toggle('playing', id === heard.part.id));
-      [...$('slots').children].forEach((node, i) => node.classList.toggle('now', i === chord));
+      for (const row of [$('slots'), ...document.querySelectorAll('.grips')]) {
+        [...row.children].forEach((node, i) => node.classList.toggle('now', i === chord));
+      }
       [...$('order').children].forEach((node, i) => node.classList.toggle('now', i === heard.entry));
     }
     if (!$('mix').hidden) {

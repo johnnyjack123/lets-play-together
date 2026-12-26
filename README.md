@@ -13,7 +13,7 @@ Eine Sammlung von Browserspielen für 1 bis 16 Freunde. Alles läuft über Konte
 | HÖHER | Luftschiff zum Mond: 4 Stationen, 12 Etappen, gemeinsame knappe Kasse | je Station tippen | Maus, 1 bis 4 = Station |
 | KELLERKINDER | Dungeon Crawler im Team: 5 Regionen mit eigenen Bossen, wechselnde Aufgaben, 47 Karten, Händler, Altar, dauerhafte Upgrades, pro Klasse 4 Fähigkeiten zum Freischalten | Daumen = laufen, rechts Fähigkeiten und Rolle | WASD, 1 bis 4 = Fähigkeiten, Leertaste = Rolle, F G H = Karte, R = neu mischen, T = Statistik |
 | PLATTENBAU | DJ-Party auf dem Hochhausdach: zwei Decks, 10 eingebaute Songs, eigene Musikdateien, Effekte, Melodietasten mit Aufnahme, Gästewünsche | Reiter Decks, Melodie, Effekte | A bis Ö = Melodie, Umschalt = höher, M = Aufnahme, Leertaste halten = Drop, Pfeile = Überblenden und Filter, Q W E R und U I O P = Decks, 1 bis 4 und 7 bis 0 = Spuren |
-| KRACHKAPELLE | Zusammen Songs bauen: fünf Instrumente, Akkorde, Teile, eigener Klang, WAV-Export, Soundboard und Publikumswünsche | Felder antippen oder ziehen | Maus, A bis G = Instrumente, H bis L = Seiten, 1 bis 0 = Soundboard, weitere Tasten stehen auf den Knöpfen |
+| KRACHKAPELLE | Zusammen Songs bauen: fünf Instrumente, Akkorde mit Griffbildern für Ukulele und Gitarre, Teile, eigener Klang, WAV-Export, Soundboard und Publikumswünsche | Felder antippen oder ziehen | Maus, A bis G = Instrumente, H bis L = Seiten, 1 bis 0 = Soundboard, weitere Tasten stehen auf den Knöpfen |
 
 **Kippen zum Lenken:** Handys geben den Bewegungssensor nur über HTTPS frei. Der Server bietet das auf Port 3443 mit einem selbst erzeugten Zertifikat an, deshalb kommt einmal pro Serverstart eine Browserwarnung.
 

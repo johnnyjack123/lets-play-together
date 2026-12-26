@@ -4,6 +4,15 @@ import { styles } from './styles.js';
 /** Versions of the music game, newest first: number, date, title and changes by topic. New versions go on top. */
 export const CHANGES = [
   {
+    version: '2.5.0', date: '26. Dezember 2026', title: 'Griffe für echte Saiten',
+    topics: {
+      'Akkorde und Song': [
+        '„Tabs anzeigen“ auf der Seite Akkorde: Unter eurer Folge steht, welche Saiten du greifen musst, für Ukulele, Bariton-Ukulele und Gitarre, auch gleichzeitig.',
+        'Die Griffe folgen der Tonart, und der Akkord, der gerade spielt, ist umrandet. Die Auswahl gilt nur für dich.',
+      ],
+    },
+  },
+  {
     version: '2.4.0', date: '26. Dezember 2026', title: 'Das Akkordstudio zieht ein',
     topics: {
       'Neue Menüs': [

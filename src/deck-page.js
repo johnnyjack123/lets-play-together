@@ -74,7 +74,7 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #crate p { font-size: 13px; margin: 10px 0 0; } #crate .own { background: #c86bff; color: #1d0733; font-weight: 700; }
 #statsButton { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 58px; }
 #gearButton { position: fixed; right: max(12px, env(safe-area-inset-right)); top: 104px; }
-#gear { z-index: 20; } #gear .panel { text-align: left; max-height: 92vh; overflow: auto; background: #170d38; border: 2px solid #c86bff; border-radius: 20px; padding: 16px; width: min(660px, 94vw); touch-action: pan-y; }
+#gear { z-index: 20; } #gear .panel { text-align: left; max-height: 92vh; overflow: auto; background: #170d38; border: 2px solid #c86bff; border-radius: 20px; padding: 16px; width: min(660px, 94vw); touch-action: pan-y; scrollbar-color: #5a43a8 transparent; }
 #gear h3 { margin: 16px 0 8px; font-size: 16px; color: #d9b8ff; } #gear p { font-size: 14px; line-height: 1.4; margin: 8px 0; } #gear .warn { background: #ffcf3a; color: #2b1a00; border-radius: 12px; padding: 10px 12px; }
 #gear button, #gear select { min-height: 40px; border-radius: 11px; background: #38277a; color: #fff; font: inherit; font-size: 14px; padding: 0 12px; border: 0; } #gear button:disabled { opacity: .4; }
 #gear .main { background: #c86bff; color: #1d0733; font-weight: 700; } #gear > .panel > .main { width: 100%; margin-top: 14px; } #gear a { color: #d9b8ff; font-size: 14px; }
