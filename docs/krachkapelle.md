@@ -19,7 +19,7 @@ Leitlinien, an denen sich Änderungen messen sollten:
 |---|---|
 | `src/band-game.js` | Klasse `BandGame`: Spiellogik auf dem Server, ohne Netz und ohne Ton |
 | `src/band-tools.js` | Funktion `bandTools()`: Stile, Akkorde, Zufall, Kurven und die Frage, was an welchem Schritt spielt. Server und Browser benutzen dieselbe Datei |
-| `src/band-grips.js` | Funktion `bandGrips(tools)`: Griffe für Ukulele, Bariton-Ukulele und Gitarre und ihre Bilder. Nur im Browser benutzt. Neues Instrument: Eintrag in `INSTRUMENTS` und eine Quelle für Griffe in `gripOf` |
+| `src/band-grips.js` | Funktion `bandGrips(tools)`: Griffe für Ukulele, Bariton-Ukulele und Gitarre und ihre Bilder. Nur im Browser benutzt, auch von der Akkordanzeige im PLATTENBAU (`src/deck-chords.js`). Neues Instrument: Eintrag in `INSTRUMENTS` und eine Quelle für Griffe in `gripOf` |
 | `src/band-sound.js` | Funktion `createBand(audio, out, tools)`: Synthesizer, live und für die WAV-Datei |
 | `src/band-client.js` | Funktion `runBand(createKit, createBand, tools)`: Menüs, Raster, Soundboard, Bühne |
 | `src/band-page.js` | HTML und CSS der Seite, baut auf `gamePage` aus `src/shell.js` auf |

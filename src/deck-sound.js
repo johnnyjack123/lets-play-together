@@ -8,7 +8,8 @@
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs and their structure.
  * @returns {any} Functions that play a step, a note or an effect and that set the controls of the desk.
  */
-export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION }) {
+export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow }) {
+  const { songStep, planned, harmony } = follow;
   const RATE = audio.sampleRate;
   const TAU = Math.PI * 2;
   const { min, max, sin, exp, tanh, random, floor } = Math;
@@ -408,41 +409,6 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION }) {
     });
   }
 
-  function songStep(deck, step) {
-    const from = deck.roll && step >= deck.roll.at ? deck.roll.at : null;
-    if (from === null) {
-      return step - deck.start;
-    }
-    // The longer the button is held, the shorter the loop.
-    const since = step - from;
-    const length = since < BAR ? 4 : since < BAR * 2 ? 2 : 1;
-    return from + (since % length) - deck.start;
-  }
-
-  /** What a deck does at a step, including the change that is planned for the next bar. */
-  const planned = (deck, step) => (deck.next && step >= deck.next.at ? { ...deck.next, roll: null } : deck);
-
-  /** Key and chord that everything follows, taken from the leading deck. */
-  function harmony(state, step) {
-    for (const d of [state.lead, 1 - state.lead]) {
-      const deck = planned(state.decks[d], step);
-      if (deck.on) {
-        const song = SONGS[deck.song];
-        if (song) {
-          const bar = floor(songStep(deck, step) / BAR);
-          return { root: song.root, chord: song.chords[((bar % 4) + 4) % 4] };
-        }
-        const own = state.crate.find(({ id }) => id === deck.song);
-        if (own) {
-          // Changing the tempo of a file changes its key as well.
-          const root = own.root + 12 * Math.log2(state.bpm / own.bpm);
-          return { root: root > 6 ? root - 12 : root, chord: [0, 'm'] };
-        }
-      }
-    }
-    return { root: SONGS[0].root, chord: [0, 'm'] };
-  }
-
   function playSong(d, song, score, at, position, state, { root, chord }, beat, building) {
     const desk = desks[d];
     const total = SECTION * SECTIONS.length;
@@ -660,8 +626,7 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION }) {
   /* ---------- Interface ---------- */
 
   const mixer = {
-    analyser, press, release, pitchOf, songStep, planned,
-    harmony,
+    analyser, press, release, pitchOf,
 
     /** Calculates all sounds bit by bit, so that nothing stutters later. */
     warm() {

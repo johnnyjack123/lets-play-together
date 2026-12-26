@@ -21,11 +21,12 @@ import { bandGrips } from './src/band-grips.js';
 import { createBand } from './src/band-sound.js';
 import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
+import { createChords, deckHarmony } from './src/deck-chords.js';
 import { listenTo } from './src/deck-ears.js';
 import { createGear, gearTools } from './src/deck-gear.js';
 import { DeckGame } from './src/deck-game.js';
 import { deckPage } from './src/deck-page.js';
-import { BAR, SECTION, SECTIONS, SONGS } from './src/deck-songs.js';
+import { BAR, SECTION, SECTIONS, SONGS, TEMPO } from './src/deck-songs.js';
 import { createMixer } from './src/deck-sound.js';
 import { runDig } from './src/dig-client.js';
 import { DigGame } from './src/dig-game.js';
@@ -91,7 +92,7 @@ const routes = {
   '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips});\n`],
   '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
-  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION })}, ${createGear}, (${gearTools})());\n`],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips});\n`],
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],

@@ -11,9 +11,13 @@ export function gearTools() {
   /** What a knob can do, in the order of the menu. */
   const ROLES = {
     scratch: 'Scratch, laufendes Deck', filter: 'Filter, laufendes Deck', cross: 'Überblenden A ↔ B', scratch0: 'Scratch Deck A', scratch1: 'Scratch Deck B',
-    filter0: 'Filter Deck A', filter1: 'Filter Deck B', none: 'nichts',
+    filter0: 'Filter Deck A', filter1: 'Filter Deck B', tempo: 'Tempo (BPM)', none: 'nichts',
   };
   const POTS = ['scratch', 'filter', 'cross'];
+  /** How calm a knob is: name in the menu and factor for its play. */
+  const CALM = { fine: ['fein', 0.6], normal: ['normal', 1], calm: ['ruhig', 2], rough: ['sehr ruhig', 3.5] };
+  /** Readings per measurement of the noise, about one second. */
+  const WINDOW = 50;
   /** Actions on the two pages of the Stream Deck, row by row. */
   const PAGES = [
     ['play0', 'next0', 'jump0', 'roll0', 'page', 'play1', 'next1', 'jump1', 'roll1', 'echo', 'drop', 'scratch', 'horn', 'brake', 'hey'],
@@ -46,25 +50,63 @@ export function gearTools() {
   }
 
   /**
-   * Follows a knob and ignores its electrical noise.
+   * Follows a knob and ignores its electrical noise. It learns how much the knob trembles at rest and has that much play,
+   * like a worn gear: the position only moves on when the knob pushes against the end of the play.
    *
-   * @returns {(raw: number) => number | null} Takes a reading from 0 to 1023 and returns the new position from 0 to 1, or `null` without movement.
+   * @param {number} floor - Smallest play in steps of the reading, for knobs without noise.
+   * @param {number} calm - Factor for the play, from `CALM`.
+   * @returns {(raw: number) => {value: number, move: number} | null} Takes a reading from 0 to 1023 and returns the new position
+   *   from 0 to 1 and how far it moved, or `null` without movement.
    */
-  function knob() {
-    let held = null;
+  function knob(floor, calm) {
+    const recent = [];
+    let smooth = null;
+    let held = 0;
+    let told = 0;
+    let last = null;
+    let seen = 0;
+    // Until the first measurement is complete, the knob counts as rather noisy.
+    let noise = 18;
+    let low = Infinity;
+    let high = -Infinity;
     return (raw) => {
-      if (held === null) {
+      recent.push(raw);
+      if (recent.length > 5) {
+        recent.shift();
+      }
+      // The middle of five readings removes outliers.
+      const clean = [...recent].sort((a, b) => a - b)[recent.length >> 1];
+      const play = Math.min(120, Math.max(floor, noise * 1.6) * calm);
+      smooth ??= clean;
+      // Small changes are smoothed a lot, fast turning gets through at once.
+      smooth += (clean - smooth) * Math.min(1, Math.max(0.12, ((clean - smooth) / (play * 2)) ** 2));
+      seen++;
+      low = Math.min(low, smooth);
+      high = Math.max(high, smooth);
+      if (seen % WINDOW === 0) {
+        // Turning only makes the range larger, so the smallest range is the noise. It may grow slowly in case the noise does.
+        noise = seen === WINDOW ? high - low : Math.min(high - low, noise * 1.01 + 0.02);
+        low = Infinity;
+        high = -Infinity;
+      }
+      if (seen <= 10) {
         // Plugging in must not change anything. Only turning does.
-        held = raw;
+        held = smooth;
+        told = smooth;
         return null;
       }
-      const end = raw <= 10 || raw >= 1013;
-      if (Math.abs(raw - held) < (end ? 2 : 6)) {
+      held = Math.min(smooth + play, Math.max(smooth - play, held));
+      // Many knobs do not quite reach their ends, and the play is missing there as well.
+      const edge = 10 + play;
+      const value = Math.min(1, Math.max(0, (held - edge) / (1023 - 2 * edge)));
+      const arrived = held !== told && value !== last && (value === 0 || value === 1);
+      if (Math.abs(held - told) < 3 && !arrived) {
         return null;
       }
-      held = raw;
-      // Many knobs do not quite reach their ends.
-      return Math.min(1, Math.max(0, (raw - 10) / 1003));
+      const move = (held - told) / 1023;
+      told = held;
+      last = value;
+      return { value, move };
     };
   }
 
@@ -110,7 +152,7 @@ export function gearTools() {
    *
    * @param {string} json - Saved text.
    * @param {string[]} actions - Known actions of the Stream Deck.
-   * @returns {{pots: {role: string, flip: boolean}[], pages: string[][], port: any}} Complete settings.
+   * @returns {{pots: {role: string, flip: boolean, calm: string}[], pages: string[][], port: any}} Complete settings.
    */
   function readSettings(json, actions) {
     let raw = null;
@@ -120,13 +162,13 @@ export function gearTools() {
       // Nothing saved yet.
     }
     return {
-      pots: Array.from({ length: 16 }, (_, i) => ({ role: Object.hasOwn(ROLES, raw?.pots?.[i]?.role ?? '') ? raw.pots[i].role : POTS[i] ?? 'none', flip: raw?.pots?.[i]?.flip === true })),
+      pots: Array.from({ length: 16 }, (_, i) => ({ role: Object.hasOwn(ROLES, raw?.pots?.[i]?.role ?? '') ? raw.pots[i].role : POTS[i] ?? 'none', flip: raw?.pots?.[i]?.flip === true, calm: Object.hasOwn(CALM, raw?.pots?.[i]?.calm ?? '') ? raw.pots[i].calm : 'normal' })),
       pages: PAGES.map((page, n) => page.map((action, i) => (actions.includes(raw?.pages?.[n]?.[i]) ? raw.pages[n][i] : action))),
       port: Number.isInteger(raw?.port?.usbVendorId) ? { usbVendorId: raw.port.usbVendorId, usbProductId: raw.port.usbProductId } : null,
     };
   }
 
-  return { KEYS, ROLES, PAGES, parseLine, lineReader, knob, centered, readKeys, imagePackets, readSettings };
+  return { KEYS, ROLES, CALM, PAGES, parseLine, lineReader, knob, centered, readKeys, imagePackets, readSettings };
 }
 
 /**
@@ -136,7 +178,7 @@ export function gearTools() {
  * @param {any} kit - Shared browser toolkit.
  * @param {any} tools - Result of `gearTools`.
  * @param {{actions: Record<string, {icon: string, label: string, color: string, start: () => void, stop?: () => void, on?: () => boolean, text?: () => string}>,
- *   ready: () => boolean, lead: () => number, turn: (key: string, value: number) => void, scratch: (deck: number, move: number) => void}} desk - Access to the DJ desk.
+ *   ready: () => boolean, lead: () => number, turn: (key: string, value: number) => void, tempo: (value: number) => void, scratch: (deck: number, move: number) => void}} desk - Access to the DJ desk.
  */
 export function createGear(kit, tools, desk) {
   const VENDOR = 0x0fd9;
@@ -177,31 +219,36 @@ export function createGear(kit, tools, desk) {
       knobs = [];
     }
     line.forEach((raw, i) => {
-      const { role, flip } = settings.pots[i];
-      knobs[i] ??= { read: tools.knob(), at: null };
-      const reading = flip ? 1023 - raw : raw;
-      const last = knobs[i].at ?? (before[i] === undefined ? reading : flip ? 1023 - before[i] : before[i]) / 1023;
-      const value = knobs[i].read(reading);
-      if (value === null || !desk.ready()) {
+      const { role, flip, calm } = settings.pots[i];
+      // Scratching reacts to every movement, so it needs more play than a slider.
+      knobs[i] ??= { read: tools.knob(role.startsWith('scratch') ? 20 : 8, tools.CALM[calm][1]), at: -1e9 };
+      const turned = knobs[i].read(flip ? 1023 - raw : raw);
+      if (!turned) {
         return;
       }
-      knobs[i].at = value;
+      knobs[i].at = performance.now();
+      if (!desk.ready()) {
+        return;
+      }
+      const { value, move } = turned;
       const lead = desk.lead();
       if (role === 'cross') {
         desk.turn('cross', value * 2 - 1);
+      } else if (role === 'tempo') {
+        desk.tempo(value);
       } else if (role === 'filter') {
         filtered = lead;
         desk.turn(`filter${lead}`, tools.centered(value));
       } else if (role.startsWith('filter')) {
         desk.turn(role, tools.centered(value));
       } else if (role.startsWith('scratch')) {
-        moves[role === 'scratch' ? lead : Number(role.at(-1))] += value - last;
+        moves[role === 'scratch' ? lead : Number(role.at(-1))] += move;
       }
     });
     // The desk takes about ten scratches per second, so small movements add up in between.
     if (performance.now() - scratchedAt > 90) {
       moves.forEach((move, d) => {
-        if (Math.abs(move) > 0.004) {
+        if (Math.abs(move) > 0.008) {
           scratchedAt = performance.now();
           desk.scratch(d, move);
           moves[d] = 0;
@@ -548,7 +595,7 @@ export function createGear(kit, tools, desk) {
   const potLine = element('p', '');
   const potConnect = button(potBox, 'Arduino verbinden', () => (port ? reader?.cancel() : choosePort()), 'main');
   potConnect.disabled = !serial;
-  potBox.append(potLine);
+  potBox.append(potLine, element('p', 'Ein Balken wird gelb, wenn der Regler etwas auslöst. Passiert das ohne Drehen, stell ihn auf „ruhig“.'));
   const potRows = Array.from({ length: 16 }, (_, i) => {
     const row = element('div', '');
     row.className = 'pot';
@@ -558,7 +605,14 @@ export function createGear(kit, tools, desk) {
     row.append(element('b', String(i + 1)), bar);
     const role = select(row, tools.ROLES, `Aufgabe von Regler ${i + 1}`, (value) => {
       settings.pots[i].role = value;
+      delete knobs[i];
     });
+    const calm = select(row, Object.fromEntries(Object.entries(tools.CALM).map(([id, [label]]) => [id, label])), `Empfindlichkeit von Regler ${i + 1}`, (value) => {
+      settings.pots[i].calm = value;
+      delete knobs[i];
+    });
+    calm.className = 'calm';
+    calm.title = 'Zappelt der Regler, nimm „ruhig“';
     const flip = button(row, '⇄', () => {
       settings.pots[i].flip = !settings.pots[i].flip;
       // Turning the direction around is no movement.
@@ -567,7 +621,7 @@ export function createGear(kit, tools, desk) {
     });
     flip.title = flip.ariaLabel = `Regler ${i + 1} umdrehen`;
     potBox.append(row);
-    return { row, bar: bar.firstChild, role, flip };
+    return { row, bar: bar.firstChild, role, calm, flip };
   });
 
   const deckBox = section('Streamdeck');
@@ -614,13 +668,17 @@ export function createGear(kit, tools, desk) {
   function refresh() {
     text(potLine, potStatus());
     text(potConnect, port ? 'Arduino trennen' : 'Arduino verbinden');
-    potRows.forEach(({ row, bar, role, flip }, i) => {
+    potRows.forEach(({ row, bar, role, calm, flip }, i) => {
       row.hidden = i >= Math.max(3, values.length);
       const reading = values[i] ?? 0;
       bar.style.transform = `scaleX(${(settings.pots[i].flip ? 1023 - reading : reading) / 1023})`;
       if (document.activeElement !== role) {
         role.value = settings.pots[i].role;
       }
+      if (document.activeElement !== calm) {
+        calm.value = settings.pots[i].calm;
+      }
+      bar.classList.toggle('acts', performance.now() - (knobs[i]?.at ?? -1e9) < 250);
       flip.setAttribute('aria-pressed', settings.pots[i].flip);
     });
     text(deckLine, device ? 'Verbunden.' : deckNote || 'Nicht verbunden. Das Streamdeck braucht dafür keine Elgato-Software.');
