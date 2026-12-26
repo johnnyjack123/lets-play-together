@@ -227,3 +227,22 @@ test('tiefer: every skill can be reached and affects a known stat', () => {
     assert.ok(places.every((o) => o === entry || Math.hypot(o.x - entry.x, o.y - entry.y) > 80), `${entry.id} overlaps`);
   }
 });
+
+test('tiefer: a break costs nobody their skills, and latecomers get skills as well as gold', () => {
+  const game = new DigGame();
+  const [a, b] = ['Anna', 'Ben'].map((name) => game.addPlayer(name, { token: `user:${name}` }));
+  Object.assign(a.profile, { levels: { f1: 5, f2: 1 }, gold: 100, earned: 1000 });
+  game.best = game.goalLayer();
+  game.receive(a.id, { t: 'vote' });
+  game.removePlayer(b.id);
+  assert.equal(game.runs, 0, 'leaving is no vote');
+  assert.deepEqual(a.profile.levels, { f1: 5, f2: 1 });
+  const late = game.addPlayer('Cleo', { token: 'user:c' });
+  assert.deepEqual([late.profile.levels, late.profile.gold], [{ f1: 3, f2: 1 }, 50]);
+  for (const p of [a, late]) {
+    game.receive(p.id, { t: 'vote' });
+  }
+  assert.equal(game.runs, 1);
+  const back = new DigGame(JSON.parse(JSON.stringify(game.save()))).addPlayer('Ben', { token: 'user:Ben' });
+  assert.ok(back.welcome.cores > 0, 'whoever was away is told about the new run');
+});

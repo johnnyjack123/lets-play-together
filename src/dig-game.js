@@ -54,6 +54,7 @@ export class DigGame extends Roster {
           coresEarned: number(profile.coresEarned, 0),
           levels: this.cleanLevels(profile.levels),
           seen: number(profile.seen, now()),
+          reborn: number(profile.reborn, 0),
           run: this.cleanCounters(profile.run),
           total: this.cleanCounters(profile.total),
         });
@@ -114,6 +115,10 @@ export class DigGame extends Roster {
         p.welcome = { gold: amount, minutes: Math.round(away / 60) };
       }
     }
+    if (profile.reborn > 0) {
+      p.welcome = { cores: profile.reborn };
+      profile.reborn = 0;
+    }
     this.nextQuest(false);
     this.changed = true;
     return p;
@@ -128,10 +133,10 @@ export class DigGame extends Roster {
     const p = this.players.get(id);
     if (p) {
       p.profile.seen = this.now();
-      this.votes.delete(id);
+      // A new run costs everybody their skills. It must never start only because somebody takes a break and the majority shrinks.
+      this.votes.clear();
       this.changed = true;
       this.deletePlayer(id);
-      this.checkVotes();
     }
   }
 
@@ -371,13 +376,12 @@ export class DigGame extends Roster {
   }
 
   createProfile(token) {
-    // Latecomers get a good part of what the others have, so they can help right away.
-    const others = [...this.profiles.values()];
-    const earned = Math.max(0, ...others.map((o) => o.earned));
-    const cores = Math.max(0, ...others.map((o) => o.coresEarned));
+    // Latecomers get half of what somebody else has, skills and gold alike. With gold alone they would have to buy everything first.
+    const [model] = [...this.profiles.values()].sort((a, b) => b.earned - a.earned);
+    const half = (value) => Math.floor((value ?? 0) * 0.5);
     const profile = {
-      token, name: '', gold: Math.floor(earned * 0.5), earned: Math.floor(earned * 0.5),
-      cores: Math.floor(cores * 0.6), coresEarned: Math.floor(cores * 0.6), levels: {}, seen: this.now(),
+      token, name: '', gold: half(model?.gold), earned: half(model?.earned), cores: half(model?.cores), coresEarned: half(model?.coresEarned),
+      levels: Object.fromEntries(Object.entries(model?.levels ?? {}).map(([id, level]) => [id, Math.ceil(level / 2)])), seen: this.now(),
       run: this.cleanCounters(null), total: this.cleanCounters(null),
     };
     this.profiles.set(token, profile);
@@ -720,8 +724,11 @@ export class DigGame extends Roster {
       return;
     }
     const cores = this.coresFor(this.best);
+    const online = new Set([...this.players.values()].map((p) => p.profile));
     for (const profile of this.profiles.values()) {
       const amount = Math.floor(cores * sumStats(profile.levels).coreGain);
+      // Whoever is away finds out about it when they come back.
+      profile.reborn = online.has(profile) ? 0 : (profile.reborn ?? 0) + amount;
       profile.cores += amount;
       profile.coresEarned += amount;
       profile.levels = Object.fromEntries(Object.entries(profile.levels).filter(([id]) => TREE[id].core));
