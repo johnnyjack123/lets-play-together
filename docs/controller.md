@@ -10,7 +10,7 @@ Das Spiel spricht beide Geräte direkt über USB an. deej und die Elgato-Softwar
 ## Verbinden
 
 1. Lobby öffnen, PLATTENBAU starten, „Ans Pult“, dann oben rechts **🎛 Controller**.
-2. **Arduino verbinden** und in der Liste den Arduino wählen, oft „Arduino Leonardo“ oder „Pro Micro“. Die Balken müssen sich beim Drehen bewegen.
+2. **Arduino verbinden** und in der Liste den Arduino wählen, oft „Arduino Leonardo“, „Pro Micro“ oder „USB Serial Port“. Die Balken müssen sich beim Drehen bewegen.
 3. **Streamdeck verbinden** und das Streamdeck wählen.
 
 Ab dem zweiten Mal verbindet sich beides von selbst. Belegung und Drehrichtung (⇄) merkt sich der Browser.
@@ -35,12 +35,12 @@ Andere Modelle: In der Elgato-Software die Aktion „Hotkey“ nehmen und die Ta
 
 DROP: Leertaste (halten). Scratch: Y (halten). Horn: X. Echo: B (halten). Bremse: N. Hey: Komma. Laser: Punkt. Aufnahme: M. Aufnahme löschen: -. Instrument: 5 und 6. Tempo: + und #.
 
-## Arduino Pro Micro
+## Arduino Pro Micro oder Nano
 
 Der Sketch liegt in [`tools/arduino/plattenbau-regler`](../tools/arduino/plattenbau-regler/plattenbau-regler.ino). Er sendet dasselbe Format wie deej, also läuft auch deej selbst damit.
 
 1. Potis anschließen: außen VCC und GND, Mitte an A0, A1 und A2. Andere Pins oben im Sketch bei `KNOBS` eintragen.
-2. Arduino IDE: Board „Arduino Leonardo“, den Port auswählen, hochladen. Das ersetzt den Sketch, der bisher auf dem Arduino ist.
+2. Arduino IDE: Board „Arduino Leonardo“ (Pro Micro) oder „Arduino Nano“, den Port auswählen, hochladen. Das ersetzt den Sketch, der bisher auf dem Arduino ist.
 3. Seriellen Monitor öffnen (9600 Baud): Dort müssen laufend Zeilen wie `512|1023|0` erscheinen. Danach den Monitor schließen.
 
 ## Es passiert nichts
@@ -48,6 +48,7 @@ Der Sketch liegt in [`tools/arduino/plattenbau-regler`](../tools/arduino/platten
 | Was du siehst | Ursache |
 |---|---|
 | Der Arduino fehlt im Geräte-Manager unter „Anschlüsse (COM & LPT)“ | USB-Kabel ohne Datenleitungen (nur zum Laden), Hub oder Buchse. Anderes Kabel nehmen und direkt am PC anstecken. |
+| Im Geräte-Manager steht „USB Serial Port“ mit gelbem Warndreieck | Dem FTDI-Chip auf dem Board fehlt der Treiber für den COM-Port, häufig bei Windows auf ARM. Den „VCP Driver“ für die eigene Windows-Art von ftdichip.com laden und entpacken, dann im Geräte-Manager „Treiber aktualisieren“, „Auf meinem Computer suchen“. |
 | Er taucht nur für etwa 8 Sekunden auf | Nur der Bootloader läuft. Sketch neu aufspielen: RST zweimal kurz mit GND verbinden, in dieser Zeit den Port wählen und hochladen. |
 | „Anschluss ist belegt“ | deej, Arduino IDE oder ein anderes Programm benutzt ihn. |
 | „schickt nichts“ oder „nicht im deej-Format“ | Auf dem Arduino ist ein anderer Sketch. |
