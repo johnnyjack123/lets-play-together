@@ -163,7 +163,16 @@ export class SkyGame extends Roster {
       this.hull = Math.max(20, Math.min(this.maxHull, number(run.hull, this.maxHull)));
       this.saved = run.saved === true;
       this.journey = counted;
+      this.route = Object.hasOwn(ROUTES, run.route) ? run.route : this.route;
       this.openDock();
+      this.restoreHarbor(run);
+    } else if (Array.isArray(saved?.prize)) {
+      // Everybody left before the vote on the souvenir was over, so chance decides.
+      const [id] = this.pick(saved.prize.filter((o) => Object.hasOwn(PERKS, o) && this.perk(o) < PERKS[o][3]), 1);
+      if (id) {
+        this.perks[id] = this.perk(id) + 1;
+        this.startJourney();
+      }
     }
     this.tally.begin(this.journey);
   }
@@ -309,7 +318,19 @@ export class SkyGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { tier: this.tier, best: this.best, perks: this.perks, run: this.harbor, tally: this.tally.save() };
+    return { tier: this.tier, best: this.best, perks: this.perks, run: this.harbor, prize: this.phase === 'over' ? this.choices : null, tally: this.tally.save() };
+  }
+
+  /** The same goods and routes as before the break, otherwise leaving would be a way to shuffle them. */
+  restoreHarbor({ offers, choices }) {
+    const known = (list, table) => Array.isArray(list) && list.every((id) => typeof id === 'string' && Object.hasOwn(table, id));
+    if (known(offers, UPGRADES)) {
+      this.offers = offers.filter((id) => this.lv(id) < UPGRADES[id][3]);
+    }
+    if (known(choices, ROUTES) && choices.length > 0) {
+      this.choices = choices;
+    }
+    Object.assign(this.harbor, { offers: this.offers, choices: this.choices });
   }
 
   clean(levels, known) {
@@ -371,7 +392,7 @@ export class SkyGame extends Roster {
     this.choices = this.leg % 4 === 3 ? ['boss']
       : this.pick(Object.keys(ROUTES).filter((id) => id !== 'boss' && (this.leg > 0 || RULES[id][0] < 1)), 3);
     this.clearVotes();
-    this.harbor = { leg: this.leg, up: { ...this.up }, scrap: this.scrap, hull: this.hull, saved: this.saved };
+    this.harbor = { leg: this.leg, up: { ...this.up }, scrap: this.scrap, hull: this.hull, saved: this.saved, route: this.route, offers: this.offers, choices: this.choices };
     this.changed = true;
   }
 
@@ -425,7 +446,7 @@ export class SkyGame extends Roster {
       this.applyHull();
     }
     this.events.push(['buy', p.id, id]);
-    this.harbor = { ...this.harbor, up: { ...this.up }, scrap: this.scrap, hull: this.hull };
+    this.harbor = { ...this.harbor, up: { ...this.up }, scrap: this.scrap, hull: this.hull, offers: this.offers };
     this.changed = true;
     this.dirty = true;
   }

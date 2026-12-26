@@ -16,6 +16,9 @@ export function createCryptArt() {
     { name: 'Pilzhöhle', floor: ['#5a4670', '#523f68', '#3b2c4e'], top: '#1b1230', rim: '#c98aff', brick: ['#6f4a92', '#634185', '#3b2556'], pit: ['#1c0f38', '#0d0620'], pool: ['#b04a9a', '#ff9ae0'], light: '#ff8af0', dust: '#ffc8ff', rug: ['#3f7a4a', '#a8f08a'] },
     { name: 'Alte Gruft', floor: ['#555c78', '#4c536e', '#363b52'], top: '#141828', rim: '#9fb4e6', brick: ['#5f6a90', '#545e82', '#30374f'], pit: ['#0f1526', '#070a14'], pool: ['#3f6f8a', '#8ad0f0'], light: '#8ab8ff', dust: '#d0e4ff', rug: ['#4a2f7a', '#c0a0ff'] },
     { name: 'Höllenküche', floor: ['#7a3f36', '#e0b48a', '#4a231f'], top: '#260d10', rim: '#ff8a4a', brick: ['#9c3f2c', '#8a3626', '#541c16'], pit: ['#ff7a1f', '#d8380f'], pool: ['#a82a1a', '#ff6a3a'], light: '#ff7a3a', dust: '#ffb070', rug: ['#2a2a34', '#e8e8f0'] },
+    { name: 'Wurzelwald', floor: ['#3f5a34', '#385230', '#2a3d24'], top: '#13230f', rim: '#7fc45a', brick: ['#5f4630', '#523b28', '#2f2116'], pit: ['#1a2a12', '#0b1408'], pool: ['#5a4a2a', '#9a8450'], light: '#d8ff7a', dust: '#e4ff8a', rug: ['#6a3f2a', '#e0b86a'] },
+    { name: 'Versunkene Stadt', floor: ['#3a6f86', '#33657c', '#234a5e'], top: '#0c2236', rim: '#5ae0e6', brick: ['#d06a78', '#b9586c', '#5a2a44'], pit: ['#0a2a4a', '#041424'], pool: ['#2f8a5a', '#7ae0a0'], light: '#6af0ff', dust: '#c8f6ff', rug: ['#c8a84a', '#fff0b0'] },
+    { name: 'Raumschiff', floor: ['#565e76', '#4d556c', '#343a4e'], top: '#10131f', rim: '#8ad0ff', brick: ['#78829e', '#6a748f', '#2c3246'], pit: ['#05060f', '#02030a'], pool: ['#3a8a2a', '#a0ff5a'], light: '#7ac8ff', dust: '#cfe6ff', rug: ['#2a3a6a', '#ffb02e'] },
   ];
 
   const glows = new Map();
@@ -76,9 +79,53 @@ export function createCryptArt() {
         }
         g.stroke();
       }
+    } else if (map.biome === 5) {
+      // Grass, leaves and small flowers
+      g.strokeStyle = '#6fa04a88';
+      g.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const gx = (hash * (i + 3) * 11) % 46;
+        const gy = 8 + ((hash * (i + 2) * 17) % 38);
+        g.moveTo(gx, gy);
+        g.lineTo(gx - 2, gy - 6);
+        g.moveTo(gx + 2, gy);
+        g.lineTo(gx + 5, gy - 5);
+      }
+      g.stroke();
+      if (hash % 6 === 0) {
+        g.fillStyle = ['#ffd0e6', '#ffe27a', '#d0c0ff'][hash % 3];
+        g.beginPath();
+        g.arc(12 + (hash % 25), 12 + (hash % 21), 2.6, 0, TAU);
+        g.fill();
+      }
+    } else if (map.biome === 6) {
+      // Sand ripples over old tiles
+      g.strokeStyle = '#ffffff12';
+      g.beginPath();
+      for (const py of [10, 25, 40]) {
+        g.moveTo(0, py);
+        g.bezierCurveTo(12, py - 5, 32, py + 5, 48, py);
+      }
+      g.stroke();
+      if (hash % 5 === 0) {
+        g.strokeStyle = joint;
+        g.strokeRect(6, 6, 36, 36);
+      }
     } else {
       g.strokeRect(0.5, 0.5, 48, 48);
-      if (map.biome !== 4 && hash % 4 === 0) {
+      if (map.biome === 7) {
+        g.fillStyle = '#0003';
+        for (const [px, py] of [[6, 6], [42, 6], [6, 42], [42, 42]]) {
+          g.fillRect(px - 1.5, py - 1.5, 3, 3);
+        }
+        if (hash % 8 === 0) {
+          g.fillStyle = '#ffb02e66';
+          for (let i = 0; i < 3; i++) {
+            shape(g, [[8 + i * 12, 36], [14 + i * 12, 36], [20 + i * 12, 28], [14 + i * 12, 28]]);
+            g.fill();
+          }
+        }
+      } else if (map.biome !== 4 && hash % 4 === 0) {
         g.beginPath();
         g.moveTo(24, 0);
         g.lineTo(24, 48);
@@ -107,6 +154,13 @@ export function createCryptArt() {
       fade.addColorStop(1, theme.pit[1]);
       g.fillStyle = fade;
       g.fillRect(0, 0, 48.5, 48.5);
+      if (map.biome === 7) {
+        // A window into space
+        for (let i = 0; i < 6; i++) {
+          g.fillStyle = i % 3 ? '#ffffffaa' : '#8ad0ffcc';
+          g.fillRect(((x * 31 + i * 17 + y * 7) * 13) % 46, ((y * 29 + i * 23 + x * 5) * 11) % 46, 1 + (i % 2), 1 + (i % 2));
+        }
+      }
       if (edge) {
         g.fillStyle = theme.floor[2];
         g.fillRect(0, 0, 48.5, 13);
@@ -156,7 +210,35 @@ export function createCryptArt() {
     if (!wall(x, y + 1)) {
       g.fillStyle = joint;
       g.fillRect(0, 0, 48.5, 48.5);
-      for (let row = 0; row < 4; row++) {
+      if (map.biome === 5) {
+        // Trunks standing close together
+        for (let i = 0; i < 3; i++) {
+          g.fillStyle = (hash + i) % 2 ? a : b;
+          g.beginPath();
+          g.roundRect(i * 16 + 1, -2, 14, 52, 5);
+          g.fill();
+          g.fillStyle = '#0003';
+          g.fillRect(i * 16 + 9, 4 + ((hash + i * 7) % 14), 2, 22);
+        }
+      } else if (map.biome === 6) {
+        // Coral on dark rock
+        for (let i = 0; i < 6; i++) {
+          g.fillStyle = [a, b, '#e8a04a', '#8a6ad0'][(hash + i) % 4];
+          g.beginPath();
+          g.arc(4 + i * 8, 34 - ((hash * (i + 2)) % 18), 7 + ((hash + i) % 4), 0, TAU);
+          g.fill();
+        }
+      } else if (map.biome === 7) {
+        g.fillStyle = hash % 2 ? a : b;
+        g.fillRect(2, 5, 44.5, 34);
+        g.fillStyle = '#0004';
+        g.fillRect(23, 5, 2, 34);
+        g.fillStyle = ['#5ae0b0', '#ff5a6a', '#ffb02e', '#8ad0ff'][hash % 4];
+        g.fillRect(8 + (hash % 3) * 10, 13, 9, 4);
+        g.fillStyle = '#ffffff30';
+        g.fillRect(2, 5, 44.5, 2);
+      }
+      for (let row = 0; map.biome < 5 && row < 4; row++) {
         for (let i = -1; i < 3; i++) {
           g.fillStyle = (hash + row * 3 + i) % 3 ? a : b;
           g.beginPath();
@@ -177,6 +259,15 @@ export function createCryptArt() {
       g.beginPath();
       g.roundRect(4 + (hash % 9), 6 + (hash % 13), 20, 12, 4);
       g.fill();
+      if (map.biome === 5) {
+        // Treetops
+        for (let i = 0; i < 3; i++) {
+          g.fillStyle = ['#1d3a17', '#24471c', '#193314'][(hash + i) % 3];
+          g.beginPath();
+          g.arc(10 + i * 14, 14 + ((hash * (i + 3)) % 24), 13, 0, TAU);
+          g.fill();
+        }
+      }
     }
     // Bright rim where the top of the wall ends
     g.fillStyle = theme.rim;
@@ -197,6 +288,29 @@ export function createCryptArt() {
 
   function paintPillar(g, theme) {
     const [a, b, joint] = theme.brick;
+    if (map.biome === 5) {
+      // A tree
+      shadow(g, 26, 42, 21);
+      g.beginPath();
+      g.roundRect(15, 10, 18, 34, 6);
+      ink(g, a);
+      for (const [px, py, size, color] of [[10, 4, 15, '#3f7a34'], [38, 4, 15, '#3f7a34'], [24, -10, 19, '#56983f']]) {
+        g.beginPath();
+        g.arc(px, py, size, 0, TAU);
+        ink(g, color);
+      }
+      return;
+    }
+    if (map.biome === 6) {
+      // A branch of coral
+      shadow(g, 26, 42, 19);
+      for (const [px, height, color] of [[10, 26, '#ff8a7a'], [34, 30, '#ff8a7a'], [20, 46, '#ff6f8f']]) {
+        g.beginPath();
+        g.roundRect(px, 44 - height, 11, height, 5.5);
+        ink(g, color);
+      }
+      return;
+    }
     g.fillStyle = '#0005';
     g.beginPath();
     g.ellipse(26, 42, 23, 9, 0, 0, TAU);
@@ -248,7 +362,7 @@ export function createCryptArt() {
     g.restore();
   }
 
-  const CLUTTER = [['🧦', '🥫', '📦', '🕸️', '🧹'], ['🐟', '🧻', '🦴', '🥾', '🐌'], ['🍄', '🌱', '🪨', '🌿', '🐛'], ['💀', '🦴', '🕸️', '⚱️', '🪦'], ['🌶️', '🍳', '🍖', '🧂', '🥄']];
+  const CLUTTER = [['🧦', '🥫', '📦', '🕸️', '🧹'], ['🐟', '🧻', '🦴', '🥾', '🐌'], ['🍄', '🌱', '🪨', '🌿', '🐛'], ['💀', '🦴', '🕸️', '⚱️', '🪦'], ['🌶️', '🍳', '🍖', '🧂', '🥄'], ['🍂', '🌰', '🪵', '🌼', '🐞'], ['🐚', '⚓', '🪸', '🏺', '🌿'], ['🔩', '🛰️', '🔋', '📡', '🧑‍🚀']];
 
   function paintChunk(cx, cy) {
     const theme = THEMES[map.biome];
@@ -386,6 +500,21 @@ export function createCryptArt() {
     const x = (tx + 0.5) * 48;
     const y = (ty + 0.62) * 48;
     const sway = Math.sin(now * 9 + tx * 3) * 2;
+    if (map.biome > 4) {
+      // Fireflies in a jar, a glowing shell, or a lamp
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(glow(THEMES[map.biome].light), x - 26, y - 26, 52, 52);
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.roundRect(x - 9, y - 7, 18, map.biome === 7 ? 7 : 16, 5);
+      ink(ctx, map.biome === 7 ? '#e6f6ff' : THEMES[map.biome].light, 2.5);
+      if (map.biome === 5) {
+        ctx.fillStyle = '#5a7a1a';
+        ctx.fillRect(x - 4 + sway, y - 2, 3, 3);
+        ctx.fillRect(x + 1 - sway, y + 3, 3, 3);
+      }
+      return;
+    }
     ctx.fillStyle = '#3a2418';
     ctx.fillRect(x - 3, y, 6, 14);
     for (const [size, color] of [[10, THEMES[map.biome].light], [5.5, '#fff6d8']]) {
@@ -396,6 +525,35 @@ export function createCryptArt() {
       ctx.quadraticCurveTo(x + size * 0.8, y - size, x + size * 0.7, y);
       ctx.fill();
     }
+  }
+
+  /** A flame with its foot at the given point. */
+  function flame(ctx, x, y, size, now) {
+    const sway = Math.sin(now * 11 + x) * size * 0.18;
+    for (const [part, color] of [[1, '#ff7a2a'], [0.7, '#ffc04a'], [0.38, '#fff6d8']]) {
+      const r = size * part;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.6, y);
+      ctx.quadraticCurveTo(x - r * 0.8, y - r * 0.9, x + sway, y - r * 2);
+      ctx.quadraticCurveTo(x + r * 0.8, y - r * 0.9, x + r * 0.6, y);
+      ctx.fill();
+    }
+  }
+
+  /** Bowl on dark floors; it can be lit with a torch. */
+  function drawBowl(ctx, x, y, lit, now) {
+    shadow(ctx, x, y + 14, 19);
+    shape(ctx, [[x - 5, y], [x + 5, y], [x + 10, y + 15], [x - 10, y + 15]]);
+    ink(ctx, '#4a4458');
+    if (lit) {
+      flame(ctx, x, y - 2, 17, now);
+    }
+    ctx.beginPath();
+    ctx.moveTo(x - 20, y - 7);
+    ctx.quadraticCurveTo(x, y + 17, x + 20, y - 7);
+    ctx.closePath();
+    ink(ctx, lit ? '#a8693c' : '#6a6478');
   }
 
   /* ---------- Figures ---------- */
@@ -607,6 +765,8 @@ export function createCryptArt() {
   const MONSTERS = {
     ratte: ['#b09aa0', 13], schleim: ['#6fe06a', 18], mini: ['#a8f08a', 11], spinne: ['#6a4a8a', 15], fledermaus: ['#8a5ac0', 12], skelett: ['#f0ead8', 15],
     geist: ['#d4e6ff', 16], pilz: ['#ff5f52', 16], hexe: ['#7adf8a', 16], koch: ['#ffd0a8', 18], ruestung: ['#93a0c0', 21], nest: ['#8a6a4a', 26], fass: ['#c0452e', 15], kiste: ['#b98350', 16],
+    wolf: ['#8a93a8', 15], eule: ['#b98a5a', 13], stumpf: ['#8a6240', 21], fisch: ['#ffa04a', 13], qualle: ['#e08aff', 17], krabbe: ['#ff6a4a', 20],
+    drohne: ['#c4cede', 13], alien: ['#8ae05a', 16], roboter: ['#7a8ab0', 21], schatten: ['#2a2040', 15], eiche: ['#7a5638', 40], krake: ['#c0508a', 38], hirn: ['#ff9ac0', 34],
     koenig: ['#94727c', 32], glibber: ['#45d68a', 38], pilzmutter: ['#d84a9a', 36], graf: ['#ece0f6', 28], kuechenchef: ['#ffc49a', 34],
   };
 
@@ -842,6 +1002,253 @@ export function createCryptArt() {
       ink(ctx, '#dfe7f5', 2);
       ctx.restore();
     },
+    wolf(ctx, r, color, angle, wobble) {
+      const flip = Math.cos(angle) < 0 ? -1 : 1;
+      ctx.scale(flip, 1);
+      shape(ctx, [[-r * 0.8, 0], [-r * 1.9, -r * 0.7 + wobble * 4], [-r * 1.1, r * 0.4]]);
+      ink(ctx, color);
+      for (const side of [-0.7, 0.4]) {
+        ctx.beginPath();
+        ctx.roundRect(side * r + wobble * 3, r * 0.3, r * 0.35, r * 0.75, 3);
+        ink(ctx, color, 2);
+      }
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.2, 0, r * 1.1, r * 0.65, 0, 0, TAU);
+      ink(ctx, color);
+      shape(ctx, [[r * 0.3, -r * 0.7], [r * 0.4, -r * 1.5], [r * 0.8, -r * 0.9], [r * 1.05, -r * 1.4], [r * 1.2, -r * 0.6], [r * 2, -r * 0.1], [r * 1.1, r * 0.35], [r * 0.4, r * 0.1]]);
+      ink(ctx, color);
+      ctx.fillStyle = '#ffe04a';
+      ctx.fillRect(r * 0.95, -r * 0.55, r * 0.25, r * 0.2);
+      ctx.fillStyle = INK;
+      ctx.fillRect(r * 1.75, -r * 0.2, r * 0.25, r * 0.2);
+      ctx.scale(flip, 1);
+    },
+    owl(ctx, r, color, angle, wobble, now) {
+      const flap = Math.sin(now * 12) * r * 0.7;
+      ctx.translate(0, -14);
+      for (const side of [-1, 1]) {
+        shape(ctx, [[side * r * 0.5, -r * 0.4], [side * r * 2, -r * 0.5 - flap], [side * r * 1.5, r * 0.4 - flap * 0.4], [side * r * 0.5, r * 0.5]]);
+        ink(ctx, '#7a5432');
+      }
+      shape(ctx, [[-r * 0.9, -r * 1.3], [-r * 0.2, -r * 0.8], [r * 0.2, -r * 0.8], [r * 0.9, -r * 1.3], [r * 0.9, r * 0.5], [0, r * 1.2], [-r * 0.9, r * 0.5]]);
+      ink(ctx, color);
+      eyes(ctx, 0, -r * 0.3, r * 0.42, r * 0.38, angle, INK, '#ffe04a');
+      shape(ctx, [[-r * 0.15, 0], [r * 0.15, 0], [0, r * 0.35]]);
+      ink(ctx, '#ffa02e', 1.5);
+    },
+    stump(ctx, r, color, angle, wobble) {
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(side, 1);
+        ctx.rotate(wobble * 0.12);
+        shape(ctx, [[r * 0.6, -r * 0.1], [r * 1.5, -r * 0.7], [r * 1.35, -r * 0.2], [r * 1.8, r * 0.1], [r * 0.7, r * 0.4]]);
+        ink(ctx, color);
+        ctx.restore();
+      }
+      shape(ctx, [[-r * 0.75, -r], [r * 0.75, -r], [r * 0.8, r * 0.5], [r * 1.15, r * 1.05], [r * 0.3, r * 0.85], [-r * 0.3, r * 1.05], [-r * 1.15, r], [-r * 0.8, r * 0.5]]);
+      ink(ctx, color);
+      ctx.beginPath();
+      ctx.ellipse(0, -r, r * 0.76, r * 0.28, 0, 0, TAU);
+      ink(ctx, '#e0b880');
+      eyes(ctx, 0, -r * 0.25, r * 0.32, r * 0.22, angle, INK, '#ffe08a');
+      ctx.fillStyle = INK;
+      shape(ctx, [[-r * 0.45, r * 0.2], [-r * 0.15, r * 0.32], [r * 0.15, r * 0.2], [r * 0.45, r * 0.32], [r * 0.3, r * 0.55], [-r * 0.35, r * 0.55]]);
+      ctx.fill();
+    },
+    fish(ctx, r, color, angle, wobble) {
+      const flip = Math.cos(angle) < 0 ? -1 : 1;
+      ctx.translate(0, wobble * 3 - 6);
+      ctx.scale(flip, 1);
+      shape(ctx, [[-r * 0.7, 0], [-r * 1.9, -r * 0.8 + wobble * 3], [-r * 1.5, 0], [-r * 1.9, r * 0.8 + wobble * 3]]);
+      ink(ctx, '#ff6a3a');
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.25, r * 0.85, 0, 0, TAU);
+      ink(ctx, color);
+      ctx.fillStyle = '#ffffff66';
+      ctx.fillRect(-r * 0.3, -r * 0.75, r * 0.3, r * 1.5);
+      eyes(ctx, r * 0.55, -r * 0.2, 0, r * 0.28, 0);
+      ctx.fillStyle = '#fff';
+      shape(ctx, [[r * 0.7, r * 0.2], [r * 1.15, r * 0.15], [r * 0.95, r * 0.5]]);
+      ctx.fill();
+      ctx.scale(flip, 1);
+    },
+    jelly(ctx, r, color, angle, wobble, now) {
+      ctx.globalAlpha *= 0.85;
+      ctx.translate(0, Math.sin(now * 3) * 5 - 8);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = -2; i <= 2; i++) {
+        ctx.moveTo(i * r * 0.35, 0);
+        ctx.quadraticCurveTo(i * r * 0.35 + Math.sin(now * 5 + i) * 7, r * 0.8, i * r * 0.4, r * 1.5);
+      }
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r, Math.PI, TAU);
+      ctx.quadraticCurveTo(r * 0.5, r * 0.4, 0, r * 0.1);
+      ctx.quadraticCurveTo(-r * 0.5, r * 0.4, -r, 0);
+      ink(ctx, color);
+      eyes(ctx, 0, -r * 0.3, r * 0.33, r * 0.2, angle);
+    },
+    crab(ctx, r, color, angle, wobble) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 3; i++) {
+          ctx.moveTo(side * r * 0.6, r * 0.2 + i * 4);
+          ctx.lineTo(side * r * 1.35, r * (0.3 + i * 0.3) + wobble * side * 3);
+        }
+      }
+      ctx.stroke();
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * r * 1.25, -r * 0.6 + wobble * side * 3, r * 0.45, side > 0 ? -0.9 : -1.8, side > 0 ? 4.6 : 3.7);
+        ctx.lineTo(side * r * 1.25, -r * 0.6);
+        ink(ctx, color);
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.05, r * 0.75, 0, 0, TAU);
+      ink(ctx, color);
+      ctx.fillStyle = '#ffffff30';
+      ctx.fillRect(-r * 0.6, -r * 0.5, r * 0.5, r * 0.2);
+      eyes(ctx, 0, -r * 0.75, r * 0.3, r * 0.22, angle);
+    },
+    drone(ctx, r, color, angle, wobble, now) {
+      ctx.translate(0, Math.sin(now * 5) * 3 - 14);
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = '#ffffff66';
+        ctx.beginPath();
+        ctx.ellipse(side * r * 1.3, -r * 0.7, r * (0.5 + Math.abs(Math.sin(now * 40)) * 0.5), 3, 0, 0, TAU);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.rect(side * r * 1.3 - 2, -r * 0.7, 4, r * 0.7);
+        ink(ctx, '#5a6480', 2);
+      }
+      ctx.beginPath();
+      ctx.roundRect(-r * 1.3, -r * 0.2, r * 2.6, r * 0.4, 3);
+      ink(ctx, '#5a6480', 2);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.85, 0, TAU);
+      ink(ctx, color);
+      ctx.beginPath();
+      ctx.arc(Math.cos(angle) * r * 0.3, Math.sin(angle) * r * 0.3, r * 0.4, 0, TAU);
+      ink(ctx, '#ff3a4a', 2);
+    },
+    alien(ctx, r, color, angle, wobble) {
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.roundRect(side * r * 0.45 - 4, r * 0.4 + wobble * side * 2, 8, r * 0.7, 4);
+        ink(ctx, color, 2.5);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(side * r * 0.3, -r * 0.9);
+        ctx.lineTo(side * r * 0.65, -r * 1.7 + wobble * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(side * r * 0.65, -r * 1.7 + wobble * 2, 4, 0, TAU);
+        ink(ctx, '#ffd84a', 2);
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.3, r * 0.65, r * 0.6, 0, 0, TAU);
+      ink(ctx, '#5a4ab0');
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.4, r * 1.05, r * 0.8, 0, 0, TAU);
+      ink(ctx, color);
+      eyes(ctx, 0, -r * 0.4, r * 0.42, r * 0.33, angle, '#fff', INK);
+    },
+    robot(ctx, r, color, angle, wobble, now) {
+      ctx.beginPath();
+      ctx.roundRect(-r, r * 0.45, r * 2, r * 0.55, r * 0.27);
+      ink(ctx, '#3a3f52');
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.85, -r * 0.4, r * 1.7, r, 5);
+      ink(ctx, color);
+      ctx.save();
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.roundRect(r * 0.5, -r * 0.18, r * 1.1, r * 0.36, 3);
+      ink(ctx, '#4a5068');
+      ctx.restore();
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.65, -r * 1.25, r * 1.3, r * 0.85, 6);
+      ink(ctx, color);
+      ctx.fillStyle = INK;
+      ctx.fillRect(-r * 0.5, -r * 1.05, r, r * 0.35);
+      ctx.fillStyle = '#ff3a4a';
+      ctx.fillRect(Math.sin(now * 3) * r * 0.3 - r * 0.12, -r * 1, r * 0.24, r * 0.24);
+    },
+    tree(ctx, r, color, angle, wobble) {
+      PAINT.stump(ctx, r, color, angle, wobble);
+      for (const [px, py, s] of [[-0.85, -1.15, 0.5], [0.85, -1.15, 0.5], [-0.35, -1.55, 0.55], [0.4, -1.55, 0.55]]) {
+        ctx.beginPath();
+        ctx.arc(px * r, py * r + wobble, s * r, 0, TAU);
+        ink(ctx, '#4f8f3c');
+      }
+      ctx.fillStyle = '#ff5a5a';
+      for (const [px, py] of [[-0.8, -1.2], [0.1, -1.7], [0.8, -1]]) {
+        ctx.beginPath();
+        ctx.arc(px * r, py * r, 4.5, 0, TAU);
+        ctx.fill();
+      }
+    },
+    octopus(ctx, r, color, angle, wobble, now) {
+      for (const [stroke, width] of [[INK, 15], [color, 9.5]]) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i < 7; i++) {
+          const turn = -0.25 + (i / 6) * (Math.PI + 0.5);
+          const sway = Math.sin(now * 3 + i * 1.4) * 0.35;
+          ctx.moveTo(Math.cos(turn) * r * 0.5, r * 0.3);
+          ctx.quadraticCurveTo(Math.cos(turn) * r * 1.2, r * 0.3 + Math.sin(turn) * r * 0.7, Math.cos(turn + sway) * r * 1.65, r * 0.2 + Math.sin(turn + sway) * r * 1.1);
+        }
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.3, r * 0.9, r * 1.05, 0, 0, TAU);
+      ink(ctx, color);
+      ctx.fillStyle = '#ffffff40';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.35, -r * 0.9, r * 0.2, r * 0.12, -0.5, 0, TAU);
+      ctx.fill();
+      eyes(ctx, 0, -r * 0.2, r * 0.38, r * 0.25, angle);
+      ctx.beginPath();
+      ctx.arc(0, r * 0.32, r * 0.16, 0, TAU);
+      ink(ctx, '#7a2a5a', 2);
+    },
+    brain(ctx, r, color, angle, wobble, now) {
+      ctx.translate(0, Math.sin(now * 2.5) * 4 - 10);
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.7, r * 1.35, r * 0.42, 0, 0, TAU);
+      ink(ctx, '#7a8ab0');
+      for (let i = -2; i <= 2; i++) {
+        ctx.fillStyle = Math.floor(now * 6 + i + 9) % 3 ? '#ffb02e' : '#fff';
+        ctx.beginPath();
+        ctx.arc(i * r * 0.45, r * 0.78, 4, 0, TAU);
+        ctx.fill();
+      }
+      for (const [px, py, s] of [[-0.5, -0.1, 0.52], [0.5, -0.1, 0.52], [-0.3, -0.5, 0.5], [0.3, -0.5, 0.5]]) {
+        ctx.beginPath();
+        ctx.arc(px * r, py * r, s * r, 0, TAU);
+        ink(ctx, color);
+      }
+      eyes(ctx, 0, 0, r * 0.4, r * 0.24, angle, '#c0102a');
+      ctx.fillStyle = '#bfe8ff30';
+      ctx.strokeStyle = '#d8f2ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.35, r * 1.2, Math.PI, TAU);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    },
+    shade(ctx, r, color, angle, wobble, now) {
+      PAINT.ghost(ctx, r, color, angle, wobble, now);
+      eyes(ctx, 0, -r * 0.2, r * 0.38, r * 0.27, angle, '#fff', '#c04aff');
+    },
     nest(ctx, r, color, angle, wobble, now) {
       const beat = 1 + Math.sin(now * 5) * 0.05;
       ctx.scale(beat, 1 / beat);
@@ -891,6 +1298,7 @@ export function createCryptArt() {
   const KINDS = {
     ratte: 'rat', koenig: 'rat', schleim: 'slime', mini: 'slime', glibber: 'slime', spinne: 'spider', fledermaus: 'bat', geist: 'ghost', pilz: 'mushroom', pilzmutter: 'mushroom',
     skelett: 'skeleton', graf: 'skeleton', hexe: 'witch', koch: 'cook', kuechenchef: 'cook', ruestung: 'armor', nest: 'nest', fass: 'barrel', kiste: 'crate',
+    wolf: 'wolf', eule: 'owl', stumpf: 'stump', eiche: 'tree', fisch: 'fish', qualle: 'jelly', krabbe: 'crab', krake: 'octopus', drohne: 'drone', alien: 'alien', roboter: 'robot', hirn: 'brain', schatten: 'shade',
   };
 
   /** Draws a monster; `m.hurt` runs from 1 to 0 after a hit, `m.age` counts seconds since it appeared. */
@@ -934,6 +1342,13 @@ export function createCryptArt() {
       ctx.fillStyle = '#ff5a6a';
       ctx.fillRect(-14, -r * 1.12, 28, 6);
     }
+    if (flags & 64) {
+      ctx.strokeStyle = '#ffe08a';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.7 + Math.sin(now * 20) * 3, 0, TAU);
+      ctx.stroke();
+    }
     if (flags & 4) {
       ctx.globalAlpha = 0.45;
       ctx.beginPath();
@@ -944,5 +1359,5 @@ export function createCryptArt() {
     ctx.restore();
   }
 
-  return { THEMES, MONSTERS, glow, setMap, drawFloor, drawSpikes, drawTorch, drawHero, drawMonster, shadow, ink };
+  return { THEMES, MONSTERS, glow, setMap, drawFloor, drawSpikes, drawTorch, drawBowl, flame, drawHero, drawMonster, shadow, ink };
 }

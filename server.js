@@ -44,6 +44,7 @@ import { skyPage } from './src/sky-page.js';
 import { runCrypt } from './src/crypt-client.js';
 import { createCryptArt } from './src/crypt-art.js';
 import { ABILITIES, CARDS, CLASSES, CryptGame, DEALS, FOREVER, QUIRKS } from './src/crypt-game.js';
+import { createCryptMusic, cryptScore } from './src/crypt-music.js';
 import { cryptPage } from './src/crypt-page.js';
 import { SnakeGame } from './src/snake-game.js';
 import { acceptWebSocket } from './src/ws.js';
@@ -104,7 +105,7 @@ const routes = {
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
-  '/keller.js': [javascript, `${shared}${motion}${stats}(${runCrypt})(createKit, createStats, createNetcode, motion, ${JSON.stringify({ CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt});\n`],
+  '/keller.js': [javascript, `${shared}${motion}${stats}(${runCrypt})(createKit, createStats, createNetcode, motion, ${JSON.stringify({ CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS })}, ${createCryptArt}, (${cryptScore})(), ${createCryptMusic});\n`],
   '/tiefer': [html, digPage],
   '/tiefer.js': [javascript, `${shared}const skillCost = ${skillCost};\n(${runDig})(createKit, ${JSON.stringify(TREE)}, skillCost);\n`],
 };
@@ -125,6 +126,8 @@ const createGame = {
 };
 /** Games whose progress survives a restart. */
 const LASTING = ['tiefer', 'kapelle', 'hoeher', 'keller', 'platten'];
+/** Games in which everybody has or shares upgrades. The first start fixes the group, otherwise the progress of the people would drift apart. */
+const CREWS = ['tiefer', 'hoeher', 'keller'];
 /** Keeps the gold and permanent upgrades of KELLERKINDER for all lobbies. Nobody plays in this one. */
 const vault = new CryptGame(loadProgress('keller'));
 
@@ -262,7 +265,9 @@ function handleMessage(client, text) {
         other.connection.close();
       }
     }
-    const player = game.addPlayer(message.name ?? '', { token, host: lobby.owner === client.account });
+    // In a fixed group everybody keeps the name of the account, so it is always clear whose progress it is.
+    const fixed = client.room.save && social.crewOf(client.room.save) ? client.name : '';
+    const player = game.addPlayer(fixed || (message.name ?? ''), { token, host: lobby.owner === client.account });
     if (!player) {
       client.connection.send(JSON.stringify({ t: 'full' }));
       return;
@@ -315,16 +320,20 @@ function handleMessage(client, text) {
 function admit(client) {
   // Friendships and access can change at any time, so ask the database again.
   const lobby = social.lobby(client.room.code);
-  if (lobby && social.mayEnter(lobby, client.account)) {
+  const crew = lobby && client.room.save ? social.crewOf(client.room.save) : null;
+  const outside = Boolean(crew) && !crew.some(({ id }) => id === client.account);
+  if (lobby && social.mayEnter(lobby, client.account) && !outside) {
     return lobby;
   }
-  client.connection.send(JSON.stringify({ t: 'denied', text: lobby ? closedText(lobby) : GONE }));
+  client.connection.send(JSON.stringify({ t: 'denied', text: !lobby ? GONE : outside ? crewText(crew) : closedText(lobby) }));
   expel(client);
   return null;
 }
 
 const GONE = 'Diese Lobby gibt es nicht mehr.';
 const closedText = (lobby) => `Die Lobby von ${lobby.ownerName} ist für dich nicht offen. Lass dich einladen.`;
+
+const crewText = (crew) => `Dieser Spielstand gehört fest zu: ${crew.map(({ name }) => name).join(', ')}. Für eine neue Gruppe legt der Gastgeber in der Lobby einen neuen Spielstand an.`;
 
 /** Takes a client out of the game at once, even if its browser keeps the connection open. */
 function expel(client) {
@@ -375,7 +384,7 @@ function welcome(client, streamId = '') {
   goInto(lobby, client.account);
   client.room.clients.add(client);
   client.connection.send(JSON.stringify({
-    t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName, level: DIFFICULTIES[client.room.game.difficulty],
+    t: 'hi', build, stream: streamId, httpsPort: port + HTTPS_OFFSET, lobby: lobby.ownerName, name: client.room.save && social.crewOf(client.room.save) ? client.name : '', level: DIFFICULTIES[client.room.game.difficulty],
   }));
   client.connection.send(JSON.stringify(client.room.game.info()));
 }
@@ -395,7 +404,7 @@ function dismiss(client) {
   client.lampId = 0;
 }
 
-const createClient = (room, account, req) => ({ room, gone: false, account: account.id, cookie: req.headers.cookie, playerId: 0, lampId: 0, connection: null, needsSync: true, ack: null });
+const createClient = (room, account, req) => ({ room, gone: false, account: account.id, name: account.name, cookie: req.headers.cookie, playerId: 0, lampId: 0, connection: null, needsSync: true, ack: null });
 
 /**
  * Opens a server-sent event stream. Some phones refuse WebSockets with a self-signed certificate.
@@ -403,7 +412,7 @@ const createClient = (room, account, req) => ({ room, gone: false, account: acco
  * @param {import('node:http').IncomingMessage} req - The request.
  * @param {import('node:http').ServerResponse} res - The response that stays open.
  * @param {any} room - Room to join.
- * @param {{id: string}} account - Checked account of the visitor.
+ * @param {{id: string, name: string}} account - Checked account of the visitor.
  */
 function openStream(req, res, room, account) {
   const id = randomUUID();
@@ -700,6 +709,12 @@ function whereIs(id) {
   return { status: age < 70000 ? 'online' : 'offline', kind: '', code: Date.now() - there < 12000 ? code : '' };
 }
 
+/** Everybody who is in a lobby right now: on its page or in one of its games, even if they have not joined there yet. */
+function presentIn(code) {
+  const connected = Object.values(rooms).filter((room) => room.code === code).flatMap(({ clients }) => [...clients].map((client) => client.account));
+  return social.membersOf(code).filter(({ id, state }) => state === 'owner' || (state === 'member' && (connected.includes(id) || whereIs(id).code === code))).map(({ id }) => id);
+}
+
 const linkTo = (page, code) => `/${page}?lobby=${code}`;
 
 /** Everything the page of a lobby shows, or the reason why it stays closed. */
@@ -709,9 +724,11 @@ function lobbyView(code, id) {
     return { error: lobby ? closedText(lobby) : GONE };
   }
   const inside = social.currentLobby(id) === code;
+  const saves = LASTING.includes(lobby.game) ? social.savesOf(lobby.owner, lobby.game) : null;
+  const chosen = saves?.find((save) => save.chosen);
   return {
     code, game: lobby.game, access: lobby.access, owner: lobby.ownerName, mine: lobby.owner === id, level: social.levelOf(code, lobby.game), inside, chat: inside ? chatFor(code, id) : [], round: rounds.get(code) ?? 0,
-    saves: LASTING.includes(lobby.game) ? social.savesOf(lobby.owner, lobby.game) : null,
+    saves, fixes: CREWS.includes(lobby.game), crew: chosen ? social.crewOf(chosen.id)?.map((person) => person.id) ?? null : null,
     members: social.membersOf(code).map((member) => {
       const { status, kind, code: at } = whereIs(member.id);
       return { ...member, me: member.id === id, status, here: at === code, kind: at === code ? kind : '' };
@@ -826,8 +843,13 @@ async function handleSocial(req, res, action, account) {
     const lobby = social.lobby(String(data?.code));
     if (lobby?.owner === id) {
       const path = `${lobby.game}~${lobby.code}`;
+      // Closing a room below disconnects people who still belong to the group.
+      const present = presentIn(lobby.code);
       if (rooms[path] && rooms[path].save !== (LASTING.includes(lobby.game) ? social.chosenSave(id, lobby.game) : '')) {
         closeRoom(path);
+      }
+      if (CREWS.includes(lobby.game)) {
+        social.lockSave(social.chosenSave(id, lobby.game), present);
       }
       rounds.set(lobby.code, Date.now());
       answerData = { link: linkTo(lobby.game, lobby.code) };

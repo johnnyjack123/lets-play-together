@@ -238,10 +238,14 @@ export function runDig(createKit, TREE, skillCost) {
       levels = message.levels;
     }
     if (message.welcome) {
-      const { gold, minutes } = message.welcome;
+      const { gold, minutes, cores } = message.welcome;
       const time = minutes < 90 ? `${minutes} Minuten` : `${Math.round(minutes / 60)} Stunden`;
-      kit.banner(`+${short(gold)} Gold`, `Deine Drohnen haben ${time} weitergegraben`);
-      setTimeout(() => kit.banner('', ''), 3500);
+      if (cores) {
+        kit.banner(`+${short(cores)} Kerne`, 'Die anderen haben ohne dich neu angefangen. Deine Skills wurden dafür in Kerne getauscht');
+      } else {
+        kit.banner(`+${short(gold)} Gold`, `Deine Drohnen haben ${time} weitergegraben`);
+      }
+      setTimeout(() => kit.banner('', ''), cores ? 7000 : 3500);
     }
     if (message.stats) {
       stats = message.stats;

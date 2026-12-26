@@ -8,27 +8,32 @@
  * @param {any} motion - Movement rules shared with the server.
  * @param {{CLASSES: any, ABILITIES: any, CARDS: any, FOREVER: any, QUIRKS: any, DEALS: any}} rules - Texts and prices shared with the server.
  * @param {() => any} createCryptArt - Drawing functions for rooms and figures.
+ * @param {any} score - Songs of the regions.
+ * @param {(audio: any, score: any) => any} createCryptMusic - Player for the songs.
  */
-export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt) {
+export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSES, ABILITIES, CARDS, FOREVER, QUIRKS, DEALS }, createCryptArt, score, createCryptMusic) {
   const TAU = Math.PI * 2;
   const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
   const FONT = "Bahnschrift, 'Segoe UI', Roboto, sans-serif";
   const art = createCryptArt();
   const { MONSTERS } = art;
-  const BOSSES = { koenig: 'Der Rattenkönig', glibber: 'Onkel Glibber', pilzmutter: 'Mutter Morchel', graf: 'Graf Zahnweh', kuechenchef: 'Chefkoch Brutzel' };
+  const BOSSES = { koenig: 'Der Rattenkönig', glibber: 'Onkel Glibber', pilzmutter: 'Mutter Morchel', graf: 'Graf Zahnweh', kuechenchef: 'Chefkoch Brutzel', eiche: 'Opa Eiche', krake: 'Tante Tentakel', hirn: 'Commander Blob' };
   const GOALS = {
     guard: ['Wächter besiegen', 'Der Wächter hat den Schlüssel zur Falltür'],
     keys: ['Schlüssel', 'Drei leuchtende Gegner tragen die Schlüssel'],
     nests: ['Nester zerstören', 'Drei Nester halten die Falltür zu'],
-    boss: ['Boss besiegen', 'Am Ende wartet der Boss'],
+    boss: ['Boss besiegen', 'Deckt euch beim Händler ein, dann ab in die Arena'],
   };
-  const PLACES = { chest: '🎁', well: '⛲', shop: '🦝', altar: '🗿', bell: '🔔', gem: '💎', heart: '❤️' };
+  const PLACES = { chest: '🎁', well: '⛲', shop: '🦝', altar: '🗿', bell: '🔔', gem: '💎', heart: '❤️', fackel: '🔥' };
 
   let map = null;
   let floor = 0;
   let me = { cards: {}, forever: {}, offer: null, gold: 0, speed: 215, range: 200, picks: 0, dice: 0, panel: null };
   let shake = 0;
   let bannerTimer = 0;
+  /* The octopus clouds the sight until this moment, in seconds */
+  let inkUntil = 0;
+  let torchWarned = false;
   const camera = { x: 0, y: 0 };
   const shots = new Map();
   const particles = [];
@@ -49,6 +54,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
   const kit = createKit({
     net,
     room: 'keller',
+    music: true,
     champion: '',
     names: ['Kellerassel', 'Fackel-Franz', 'Gruftine', 'Sir Socke', 'Moderich', 'Spinnweb', 'Dosenöffner', 'Waldschrat'],
     onMessage(message) {
@@ -73,6 +79,9 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     onLost: () => own.stop(),
   });
   const { $, colorOf, nameOf } = kit;
+  const music = createCryptMusic(kit.audio, score);
+  /* The fight music goes on until this moment, so it doesn't stop between two monsters */
+  let fightUntil = 0;
   const stats = createStats(kit, {
     title: 'Wer hat hier aufgeräumt?', periods: ['Dieser Lauf', 'Lauf davor', 'Gesamt'],
     metrics: [[0, 'Schaden'], [3, 'Gegner'], [4, 'Heilung'], [5, 'Kassiert']],
@@ -125,6 +134,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       monsterHits.clear();
       zones.length = 0;
       stains.length = 0;
+      inkUntil = 0;
       own.stop();
     }
   }
@@ -242,12 +252,35 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     } else if (type === 'loot') {
       kit.play(b === 'chest' || b === 'gem' ? 'win' : b === 'bell' ? 'boss' : 'heal');
       burst(c, d, b === 'chest' ? '#ffd84a' : b === 'gem' ? '#8ad8ff' : '#ff6f8f', 26, 260);
-      if (b !== 'heart') {
+      if (b === 'fackel') {
+        kit.feed(`${nameOf(a)} findet eine frische Fackel`);
+      } else if (b !== 'heart') {
         kit.feed(`${nameOf(a)} ${{ chest: 'öffnet eine Truhe: 1 Karte für alle', gem: 'nimmt den Kristall: seltene Karte für alle', bell: 'läutet die Glocke', well: 'findet den Brunnen: Heilung für alle' }[b]}`);
       }
     } else if (type === 'boss') {
       announce(BOSSES[a], 'Bewacht die Treppe');
+      shake = 12;
       kit.play('boss');
+    } else if (type === 'phase') {
+      announce(b === 1 ? `${BOSSES[a]} wird wütend!` : `${BOSSES[a]} rastet aus!`, 'Kurz unverwundbar. Passt auf den Boden auf', 1900);
+      rings.push({ x: c, y: d, r: 420, color: '#ff5a4a', age: 0 });
+      burst(c, d, '#ffb35a', 40, 420);
+      shake = 18;
+      kit.play('boss');
+    } else if (type === 'won') {
+      announce(`${BOSSES[a]} ist besiegt!`, 'Seltene Karte für alle', 3000);
+      kit.play('win');
+    } else if (type === 'light') {
+      rings.push({ x: a, y: b, r: 270, color: '#ffb35a', age: 0 });
+      burst(a, b, '#ffc04a', 18, 200);
+      kit.play('fire');
+    } else if (type === 'gust') {
+      kit.feed('Ein Windstoß bläst die Feuerschalen aus!');
+      kit.play('dash');
+    } else if (type === 'ink') {
+      inkUntil = now + a;
+      kit.feed('Tinte! Ihr seht kaum etwas');
+      kit.play('frost');
     } else if (type === 'goal') {
       if (b > 0) {
         kit.feed(a === 'keys' ? `Schlüssel gefunden, noch ${b}` : `Nest zerstört, noch ${b}`);
@@ -277,11 +310,13 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
         kit.feed(`${nameOf(a)}: ${DEALS[b][1]} am Altar`);
       }
     } else if (type === 'open') {
-      announce('Treppe frei!', 'Alle zur Falltür', 3000);
+      if (map?.rooms.length > 4) {
+        announce('Treppe frei!', 'Alle zur Falltür', 3000);
+      }
       kit.play('go');
     } else if (type === 'floor') {
       const [name, sub] = QUIRKS[b] ?? ['', ''];
-      announce(`Ebene ${a}: ${theme().name}`, `${GOALS[c][1]}.${name ? ` ${name}: ${sub}.` : ''}`, 4200);
+      announce(c === 'boss' ? `Bosslevel ${a}: ${theme().name}` : `Ebene ${a}: ${theme().name}`, `${GOALS[c][1]}.${name ? ` ${name}: ${sub}.` : ''}`, 4200);
       kit.play('go');
     } else if (type === 'lost') {
       kit.play('down');
@@ -372,6 +407,12 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       act(id);
     });
   }
+  $('reroll').addEventListener('click', () => {
+    kit.send({ t: 'reroll' });
+    kit.play('item');
+    // Otherwise the space bar would press the button again instead of rolling.
+    $('reroll').blur();
+  });
   let extraKey = '';
   /** Buttons of the unlocked abilities. */
   function renderExtras() {
@@ -511,7 +552,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     const scroll = camp.scrollTop;
     const head = kit.element('h2', resume ? `Weiter geht es auf Ebene ${resume}` : summary ? `Ebene ${summary.floor} geschafft? Fast.` : 'Vor der Kellertür');
     head.className = 'big';
-    const intro = kit.element('p', resume ? 'Euer Lauf ist gespeichert, mit allen Karten. Die Ebene beginnt von vorn.' : summary
+    const intro = kit.element('p', resume ? 'Ihr macht genau da weiter, wo ihr aufgehört habt: mit Karten, Stufe und Gold. Bis zum Ende des Laufs bleibt jeder bei seiner Klasse.' : summary
       ? `${summary.kills} Gegner erledigt, Stufe ${summary.level}, je ${summary.gold} Gold verdient. Euer Rekord: Ebene ${record}.`
       : `Räume absuchen, Wächter besiegen, tiefer gehen.${record ? ` Euer Rekord: Ebene ${record}.` : ''}`);
     const classes = kit.element('div', '');
@@ -522,6 +563,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       button.append(kit.element('strong', `${entry.icon} ${entry.name}`), who || entry.text);
       button.title = entry.text;
       button.className = mine.kind === id ? 'mine' : '';
+      button.disabled = mine.bound && mine.kind !== id;
       button.addEventListener('click', () => kit.send({ t: 'class', id }));
       classes.append(button);
     }
@@ -584,6 +626,10 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       });
       extra.push(fresh);
     }
+    const kept = Object.entries(me.kept ?? {});
+    if (resume && kept.length > 0) {
+      extra.unshift(kit.element('p', `Deine Karten: ${kept.map(([id, n]) => CARDS[id][0] + (n > 1 ? n : '')).join(' ')}`));
+    }
     const board = kit.element('div', '');
     board.className = 'awards';
     board.append(...(resume ? [] : summary?.awards ?? []).map((line) => kit.element('p', line)));
@@ -611,7 +657,12 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       return;
     }
     text($('floor'), `Ebene ${snap.f}`);
-    text($('level'), `Stufe ${snap.l}`);
+    const torch = snap.d ? Math.ceil((snap.d[0][snap.p.findIndex(([id]) => id === kit.myId)] ?? 0) * 100) : -1;
+    text($('level'), `Stufe ${snap.l}${torch < 0 ? '' : torch > 0 ? `, 🔥 ${torch} %` : ', Fackel aus'}`);
+    if (torch >= 0 && torch < 20 && !torchWarned) {
+      kit.feed('Deine Fackel geht gleich aus. Such eine brennende Feuerschale!');
+    }
+    torchWarned = torch >= 0 && torch < 20;
     const [kind, left, total] = snap.g;
     text($('goal'), left <= 0 ? '✅ Zur Falltür!' : `🎯 ${GOALS[kind][0]}${total > 1 ? ` ${total - left}/${total}` : ''}`);
     $('xp').firstElementChild.style.transform = `scaleX(${snap.xp})`;
@@ -763,6 +814,12 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     p.hurt = Math.max(0, 1 - (now - (flashes.get(id) ?? -9)) * 5);
     p.swing = Math.max(0, 1 - (now - (lastSwing.get(id) ?? -9)) * 6);
     art.drawHero(ctx, p, kit.roster.get(id)?.kind ?? 'ritter', color, now);
+    if (p.torch > 0) {
+      const side = Math.cos(p.face) < 0 ? 1 : -1;
+      ctx.fillStyle = '#6a4326';
+      ctx.fillRect(x + side * 17 - 2, y - 12, 4, 18);
+      art.flame(ctx, x + side * 17, y - 11, 5 + p.torch * 6, now);
+    }
     if (flags & 8) {
       ctx.strokeStyle = '#bff0ff';
       ctx.fillStyle = '#8ae4ff26';
@@ -869,10 +926,15 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     ctx.beginPath();
     ctx.roundRect(x - 3, y - 3, w + 6, 17, 8);
     ctx.fill();
-    ctx.fillStyle = '#ff4a5a';
+    ctx.fillStyle = boss.flags & 64 ? '#ffe08a' : '#ff4a5a';
     ctx.beginPath();
     ctx.roundRect(x, y, Math.max(8, w * boss.hp), 11, 5);
     ctx.fill();
+    // Here the next phase begins.
+    ctx.fillStyle = '#000a';
+    for (const share of [0.33, 0.66]) {
+      ctx.fillRect(x + w * share - 1, y, 2.5, 11);
+    }
     ctx.fillStyle = '#fff5';
     ctx.fillRect(x + 5, y + 2, Math.max(0, w * boss.hp - 10), 2.5);
   }
@@ -918,6 +980,9 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
   }
 
   function drawPlaces(snap, now) {
+    for (const [x, y, lit] of snap.d?.[1] ?? []) {
+      art.drawBowl(ctx, x, y, lit, now);
+    }
     for (const [x, y, lit] of snap.pl) {
       ctx.beginPath();
       ctx.roundRect(x - 26, y - 22 + (lit ? 3 : 0), 52, 44, 8);
@@ -929,12 +994,13 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     }
     for (const [id, kind, x, y] of snap.o) {
       const float = Math.sin(now * 3 + id) * 4;
-      const color = { heart: '#ff6f8f', chest: '#ffd84a', gem: '#8ad8ff', well: '#7ac8ff', shop: '#ffd84a', altar: '#c77aff', bell: '#ffb04a' }[kind];
-      const size = kind === 'heart' ? 60 : 120;
+      const color = { heart: '#ff6f8f', chest: '#ffd84a', gem: '#8ad8ff', well: '#7ac8ff', shop: '#ffd84a', altar: '#c77aff', bell: '#ffb04a', fackel: '#ff9a4a' }[kind];
+      const small = kind === 'heart' || kind === 'fackel';
+      const size = small ? 60 : 120;
       ctx.globalAlpha = 0.45 + Math.sin(now * 3 + id) * 0.12;
       ctx.drawImage(art.glow(color), x - size, y - size, size * 2, size * 2);
       ctx.globalAlpha = 1;
-      art.shadow(ctx, x, y + 20, kind === 'heart' ? 11 : 22);
+      art.shadow(ctx, x, y + 20, small ? 11 : 22);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (kind === 'shop') {
@@ -953,7 +1019,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
           art.ink(ctx, i % 2 ? '#fff' : '#ff5a6a', 2);
         }
       } else {
-        ctx.font = `${kind === 'heart' ? 27 : 46}px ${EMOJI}`;
+        ctx.font = `${small ? 27 : 46}px ${EMOJI}`;
         ctx.fillStyle = '#fff';
         ctx.fillText(PLACES[kind], x, y + (kind === 'altar' || kind === 'well' ? 0 : float));
       }
@@ -971,7 +1037,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     dctx.globalCompositeOperation = 'source-over';
     dctx.globalAlpha = 1;
     dctx.clearRect(0, 0, dark.width, dark.height);
-    dctx.fillStyle = dim ? '#07050dee' : '#0b0716cc';
+    dctx.fillStyle = dim ? '#040309fa' : '#0b0716cc';
     dctx.fillRect(0, 0, dark.width, dark.height);
     dctx.globalCompositeOperation = 'destination-out';
     const at = (x, y) => [((x - camera.x) * zoom + innerWidth / 2) * s, ((y - camera.y) * zoom + innerHeight / 2) * s];
@@ -984,18 +1050,25 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       }
     };
     for (const p of heroes) {
-      const reach = (dim ? 230 : 430) + Math.sin(now * 8 + p.id) * 6;
+      // The same distances as `isLit` on the server
+      const sight = dim ? 115 + 215 * Math.sqrt(p.torch) : 430;
+      const reach = sight * (now < inkUntil ? 0.42 : 1) + Math.sin(now * 8 + p.id) * (dim && p.torch > 0 ? 9 : 4);
       hole(p.x, p.y, reach, 1);
       hole(p.x, p.y, reach * 0.75, 0.8);
     }
+    const fires = (snap.d?.[1] ?? []).filter(([, , lit]) => lit);
+    for (const [x, y] of fires) {
+      hole(x, y, 270 + Math.sin(now * 10 + x) * 8, 1);
+      hole(x, y, 180, 0.8);
+    }
     for (const [tx, ty] of torches) {
-      hole((tx + 0.5) * 48, (ty + 0.8) * 48, (dim ? 120 : 230) + Math.sin(now * 11 + tx) * 8, 0.85);
+      hole((tx + 0.5) * 48, (ty + 0.8) * 48, 230 + Math.sin(now * 11 + tx) * 8, now < inkUntil ? 0.4 : 0.85);
     }
     for (const shot of shots.values()) {
       hole(shot.x, shot.y, 90, 0.7);
     }
     for (const o of snap.o) {
-      hole(o[2], o[3], 130, 0.85);
+      hole(o[2], o[3], dim ? 60 : 130, dim ? 0.6 : 0.85);
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -1012,6 +1085,14 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     for (const [tx, ty] of torches) {
       shine((tx + 0.5) * 48, (ty + 0.7) * 48, 150, light, 0.24 + Math.sin(now * 11 + tx) * 0.03);
     }
+    for (const [x, y] of fires) {
+      shine(x, y, 170, '#ff9a4a', 0.3 + Math.sin(now * 10 + x) * 0.04);
+    }
+    for (const p of dim ? heroes : []) {
+      if (p.torch > 0 && p.hp > 0) {
+        shine(p.x, p.y, 60 + 90 * p.torch, '#ff9a4a', 0.22);
+      }
+    }
     for (const shot of shots.values()) {
       shine(shot.x, shot.y, 46, shotColor(shot.kind), 0.5);
     }
@@ -1019,11 +1100,28 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  /* Dust, spores or embers, depending on the region */
+  /** In the dark only the eyes of the monsters give them away. */
+  function drawEyes(monsters, now) {
+    for (const m of monsters) {
+      if (m.flags & 1 && m.type !== 'nest' && Math.sin(now * 1.3 + m.id) > -0.96) {
+        const r = MONSTERS[m.type][1];
+        ctx.fillStyle = m.type === 'schatten' ? '#d06aff' : BOSSES[m.type] ? '#ff3a3a' : '#ffd84a';
+        ctx.globalAlpha = 0.8;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.arc((m.x + side * r * 0.35 - camera.x) * zoom + innerWidth / 2, (m.y - r * 0.4 - camera.y) * zoom + innerHeight / 2, Math.max(1.6, r * 0.12) * zoom, 0, TAU);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* Dust, spores, embers, fireflies or bubbles, depending on the region */
   const motes = Array.from({ length: 34 }, () => ({ x: Math.random(), y: Math.random(), z: 0.4 + Math.random() * 0.9, t: Math.random() * 9 }));
   function drawMotes(now, dt) {
     const { dust } = theme();
-    const rise = map.biome === 4 ? -0.05 : map.biome === 1 ? 0.045 : -0.008;
+    const rise = map.biome === 4 || map.biome === 6 ? -0.05 : map.biome === 1 ? 0.045 : -0.008;
     ctx.fillStyle = dust;
     for (const mote of motes) {
       mote.y = (mote.y + rise * mote.z * dt + 1) % 1;
@@ -1031,8 +1129,14 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
       const y = (((mote.y * innerHeight - camera.y * zoom * mote.z * 0.6) % innerHeight) + innerHeight) % innerHeight;
       ctx.globalAlpha = 0.2 + Math.sin(now * 1.6 + mote.t) * 0.16;
       ctx.beginPath();
-      ctx.arc(x, y, 1.3 + mote.z * 1.3, 0, TAU);
-      ctx.fill();
+      ctx.arc(x, y, (map.biome === 6 ? 2.4 : 1.3) + mote.z * 1.3, 0, TAU);
+      if (map.biome === 6) {
+        ctx.strokeStyle = dust;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        ctx.fill();
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -1229,6 +1333,24 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
   const mixIn = (a, b, t) => a + (b - a) * t;
   resize();
   let last = performance.now();
+  /** Chooses the music for what is happening. It only looks at what all devices know, so all of them play the same. */
+  function playMusic(time, now) {
+    const snap = net.snaps.at(-1);
+    if (!snap || net.clock === null) {
+      return;
+    }
+    let scene = { song: score.CAMP, energy: 0, dark: false };
+    if (snap.ph === 'run' && map) {
+      const boss = snap.m.find(([, type, , , , flags]) => BOSSES[type] && flags & 1);
+      if (snap.m.some(([, type, , , , flags]) => flags & 1 && type !== 'nest')) {
+        fightUntil = now + 3;
+      }
+      const energy = boss ? (boss[4] > 0.66 ? 2 : boss[4] > 0.33 ? 3 : 4) : now < fightUntil ? 1 : 0;
+      scene = { song: map.biome, energy, dark: Boolean(snap.d) };
+    }
+    music.update((time + net.clock) / 1000, scene);
+  }
+
   function frame() {
     requestAnimationFrame(frame);
     const time = performance.now();
@@ -1238,6 +1360,7 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     if (net.pace(time)) {
       resize();
     }
+    playMusic(time, now);
     const view = net.sample(time, (passed) => passed.e.forEach(handleEvent));
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.fillStyle = '#0d0a16';
@@ -1253,13 +1376,13 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     }
     own.advance(time, dt, (state, step) => motion.moveHero(state, [input.x, input.y], { ...map, slip: map.quirk === 'glatt' }, step));
     const before = new Map(a.p.map((p) => [p[0], p]));
-    const heroes = b.p.map((p) => {
+    const heroes = b.p.map((p, i) => {
       const q = before.get(p[0]) ?? p;
       const jump = Math.hypot(p[1] - q[1], p[2] - q[2]) > 150;
       const mine = p[0] === kit.myId && own.state;
       return {
         id: p[0], x: mine ? own.state.x : jump ? p[1] : mixIn(q[1], p[1], t), y: mine ? own.state.y : jump ? p[2] : mixIn(q[2], p[2], t),
-        hp: p[5], max: p[6], flags: p[7] | (mine && own.state.dash > 0 ? 2 : 0), face: p[8], revive: p[11], orbs: p[12], pets: p[13],
+        hp: p[5], max: p[6], flags: p[7] | (mine && own.state.dash > 0 ? 2 : 0), face: p[8], revive: p[11], orbs: p[12], pets: p[13], torch: b.d?.[0][i] ?? 0,
         moving: mine ? Math.hypot(own.state.vx, own.state.vy) > 25 : Math.hypot(p[3], p[4]) > 25,
       };
     });
@@ -1286,7 +1409,8 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     const reachX = innerWidth / 2 / zoom + 30;
     const reachY = innerHeight / 2 / zoom + 30;
     const area = [camera.x - reachX, camera.y - reachY, camera.x + reachX, camera.y + reachY];
-    const torches = map.torches.filter(([x, y]) => Math.abs(x * 48 - camera.x) < reachX + 120 && Math.abs(y * 48 - camera.y) < reachY + 120);
+    // On dark floors nobody has lit the lamps on the walls.
+    const torches = map.quirk === 'dunkel' ? [] : map.torches.filter(([x, y]) => Math.abs(x * 48 - camera.x) < reachX + 120 && Math.abs(y * 48 - camera.y) < reachY + 120);
     art.drawFloor(ctx, ...area);
     drawStains();
     art.drawSpikes(ctx, ...area, (a.n + (b.n - a.n) * t) / 1000);
@@ -1302,6 +1426,9 @@ export function runCrypt(createKit, createStats, createNetcode, motion, { CLASSE
     drawLight(heroes, b, now, torches);
     ctx.restore();
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (b.d) {
+      drawEyes(monsters, now);
+    }
     drawMotes(now, dt);
     drawBossBar(monsters);
     // Numbers stay readable above the darkness.

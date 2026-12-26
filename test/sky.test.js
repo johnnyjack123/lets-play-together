@@ -107,3 +107,18 @@ test('statistics count the work at every station and start again with the next j
   game.addPlayer('A', { token: 'user:a' });
   assert.equal(of(game, 'total')[1], 1);
 });
+
+test('sky: a break changes neither the goods nor the routes, and the souvenir is not lost', () => {
+  const reload = (game) => new SkyGame(JSON.parse(JSON.stringify(game.save())));
+  const game = new SkyGame();
+  const a = game.addPlayer('A');
+  Object.assign(game, { leg: 5, route: 'basar', scrap: 500 });
+  game.openDock();
+  game.receive(a.id, { t: 'buy', id: game.offers[0] });
+  const copy = reload(game);
+  for (const key of ['offers', 'choices', 'up', 'scrap', 'discount', 'leg']) {
+    assert.deepEqual(copy[key], game[key], key);
+  }
+  game.endJourney(false);
+  assert.equal(Object.keys(reload(game).perks).length, 1);
+});

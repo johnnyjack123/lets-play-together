@@ -26,7 +26,11 @@ export function runLobby(DIFFICULTY_TEXTS) {
 
   let round = null;
   let current = null;
+  /* Not empty as long as the group still has to be confirmed */
+  let question = '';
   let entered = false;
+  /* The question before the first start has been answered for this saved game */
+  let asked = '';
 
   function closed(text, ...tools) {
     $('open').hidden = true;
@@ -70,7 +74,7 @@ export function runLobby(DIFFICULTY_TEXTS) {
     $('saveList').replaceChildren(...lobby.saves.map((save) => {
       const row = element('div', '', save.chosen ? 'row chosen' : 'row');
       const info = element('div', '');
-      info.append(element('strong', save.name), element('small', save.people ? `gespielt von ${save.people}` : 'noch nicht gespielt'));
+      info.append(element('strong', save.name), element('small', save.locked ? `🔒 Feste Gruppe: ${save.people}` : save.people ? `gespielt von ${save.people}` : 'noch nicht gespielt'));
       row.append(info);
       if (save.chosen) {
         row.append(element('span', 'Ausgewählt', 'badge'));
@@ -98,7 +102,11 @@ export function runLobby(DIFFICULTY_TEXTS) {
       return;
     }
     round ??= lobby.round;
-    if (lobby.round > round) {
+    const outside = lobby.members.filter(({ id, state, here }) => lobby.crew && !lobby.crew.includes(id) && state !== 'invited' && here);
+    const excluded = outside.some(({ me }) => me);
+    if (excluded) {
+      round = lobby.round;
+    } else if (lobby.round > round) {
       // The host has started, so everybody who waits here follows.
       location.href = `/${lobby.game}?lobby=${code}`;
       return;
@@ -118,7 +126,18 @@ export function runLobby(DIFFICULTY_TEXTS) {
     }
     $('levelText').textContent = DIFFICULTY_TEXTS[lobby.game];
     $('start').textContent = lobby.mine ? `${games[lobby.game]} starten` : lobby.members.some(({ kind }) => kind === lobby.game) ? `Mitspielen: ${games[lobby.game]}` : 'Schon mal reingehen';
-    $('waiting').textContent = lobby.mine ? '' : `${lobby.owner} sucht das Spiel aus und startet. Du kommst dann automatisch mit.`;
+    const save = lobby.saves?.find(({ chosen }) => chosen);
+    const present = lobby.members.filter(({ state, here, me }) => state !== 'invited' && (here || me)).map(({ name }) => name).join(', ');
+    // The group is fixed for good, so the host confirms it once.
+    question = lobby.mine && lobby.fixes && !lobby.crew ? `${save?.id ?? ''} ${present}` : '';
+    if (question && asked === question) {
+      $('start').textContent = `Ja, mit dieser Gruppe starten: ${present}`;
+    }
+    $('start').disabled = excluded;
+    $('waiting').textContent = excluded ? 'Du gehörst nicht zur Gruppe dieses Spielstands. Der Gastgeber kann einen neuen Spielstand anlegen.'
+      : lobby.mine && outside.length > 0 ? `Nicht in diesem Spielstand: ${outside.map(({ name }) => name).join(', ')}. Damit alle mitspielen können, leg unter „Spielstand“ einen neuen an.`
+      : question ? `Mit dem ersten Start steht die Gruppe für diesen Spielstand fest: ${present}. Später kann niemand mehr dazukommen.`
+      : lobby.mine ? '' : `${lobby.owner} sucht das Spiel aus und startet. Du kommst dann automatisch mit.`;
     $('access').value = lobby.access;
     $('settings').hidden = !lobby.mine;
     $('guest').hidden = lobby.mine;
@@ -140,7 +159,10 @@ export function runLobby(DIFFICULTY_TEXTS) {
     choice.addEventListener('click', () => run('level', { code, level: Number(choice.dataset.level) }));
   }
   $('start').addEventListener('click', () => {
-    if (current.mine) {
+    if (question && asked !== question) {
+      asked = question;
+      refresh(true);
+    } else if (current.mine) {
       start();
     } else {
       location.href = `/${current.game}?lobby=${code}`;

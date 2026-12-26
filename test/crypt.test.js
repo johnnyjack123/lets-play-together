@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CARDS, CLASSES, CryptGame, FOREVER } from '../src/crypt-game.js';
-import { digFloor } from '../src/crypt-map.js';
+import { BIOMES, biomeOf, digFloor, isArena } from '../src/crypt-map.js';
+import { cryptScore } from '../src/crypt-music.js';
 
 test('crypt: every room of every floor can be reached', () => {
   for (let i = 0; i < 300; i++) {
@@ -354,4 +355,179 @@ test('an ability blocks the others for a second, and no single hit ends a run', 
   const { hp } = p;
   game.hurt(p, 1e6);
   assert.equal(p.hp, hp, 'a short pause after a hard hit');
+});
+
+/** Starts a run and returns the game with its first hero. */
+function begin(game, name = 'Anna', token = 'user:a') {
+  const p = game.addPlayer(name, { token });
+  game.receive(p.id, { t: 'ready' });
+  game.step(1 / 60);
+  return p;
+}
+const reload = (game) => new CryptGame(JSON.parse(JSON.stringify(game.save())));
+
+test('shuffling the offer really brings other cards', () => {
+  for (let i = 0; i < 50; i++) {
+    const game = new CryptGame();
+    const p = begin(game);
+    Object.assign(p, { dice: 1, picks: 1, offer: null });
+    game.offerCards(p);
+    const before = [...p.offer];
+    game.receive(p.id, { t: 'reroll' });
+    assert.equal(p.offer.length, before.length);
+    assert.ok(p.offer.every((id) => !before.includes(id)), 'no card comes back');
+    assert.equal(p.dice, 0);
+  }
+});
+
+test('an interrupted floor goes on exactly where it was left', () => {
+  const game = new CryptGame();
+  const p = begin(game);
+  game.floor = 2;
+  game.nextFloor();
+  Object.assign(p, { picks: 2, offer: null });
+  game.offerCards(p);
+  const [first] = p.offer;
+  game.receive(p.id, { t: 'card', n: 0 });
+  p.profile.gold = 77;
+  p.hp = p.max / 2;
+  p.used = { trank: true };
+  game.level = 6;
+  game.monsters.splice(0, 5);
+  game.bowls[1].lit = true;
+  const left = { monsters: game.monsters.length, loot: game.loot.length, cells: game.map.cells, offer: [...p.offer], cards: { ...p.cards }, picks: p.picks };
+  assert.equal(left.cards[first], 1);
+  game.removePlayer(p.id);
+
+  const again = reload(game);
+  const back = again.addPlayer('Anna', { token: 'user:a' });
+  assert.deepEqual(again.personal(back.id).kept, left.cards, 'the camp shows the cards');
+  again.receive(back.id, { t: 'class', id: Object.keys(CLASSES).find((id) => id !== back.kind) });
+  assert.equal(back.kind, p.kind, 'the class stays for the whole run');
+  again.receive(back.id, { t: 'ready' });
+  again.step(1 / 60);
+  assert.deepEqual([again.floor, again.level, back.profile.gold], [3, 6, 77]);
+  assert.deepEqual({ monsters: again.monsters.length, loot: again.loot.length, cells: again.map.cells, offer: [...back.offer], cards: back.cards, picks: back.picks }, left);
+  assert.ok(Math.abs(back.hp / back.max - 0.5) < 0.05, 'a break heals nobody');
+  assert.deepEqual([back.used.trank, again.bowls[1].lit, again.dark], [true, true, true]);
+  assert.equal(new Set(again.monsters.map((m) => m.id)).size, again.monsters.length);
+  for (let i = 0; i < 300; i++) {
+    again.step(1 / 60);
+    assert.ok(!/null|NaN/.test(JSON.stringify({ ...again.snapshot(), map: 0 })));
+  }
+
+  again.removePlayer(back.id);
+  const third = again.addPlayer('Anna', { token: 'user:a' });
+  again.receive(third.id, { t: 'fresh' });
+  again.receive(third.id, { t: 'class', id: 'heiler' });
+  assert.equal(third.kind, 'heiler', 'a new run allows a new class');
+});
+
+test('a damaged floor in the save file is dug again', () => {
+  const game = new CryptGame();
+  const p = begin(game);
+  game.removePlayer(p.id);
+  for (const spoil of [(o) => { o.map.cells = 'x'; }, (o) => { o.monsters[0].type = 'toString'; }, (o) => { o.monsters[0].hp = 'a'; }, (o) => { o.seen = [99]; }, (o) => { o.goal = null; }, (o) => { o.loot = [null]; }, (o) => { o.map.biome = 77; }]) {
+    const saved = JSON.parse(JSON.stringify(game.save()));
+    spoil(saved.run.place);
+    const again = new CryptGame(saved);
+    assert.equal(again.checkpoint.place, null);
+    begin(again);
+    assert.equal(again.floor, 1);
+    assert.ok(again.monsters.length > 0);
+  }
+});
+
+test('every region has its own boss level with phases, a pause and a reward', () => {
+  assert.equal(new Set(Array.from({ length: BIOMES }, (_, i) => biomeOf(i * 2 + 1))).size, BIOMES);
+  const bosses = new Set();
+  for (let floor = 2; floor <= BIOMES * 2; floor += 2) {
+    assert.ok(isArena(floor));
+    const game = new CryptGame();
+    const p = begin(game);
+    game.floor = floor - 1;
+    game.nextFloor();
+    const boss = game.monsters.find((m) => m.boss);
+    bosses.add(boss.type);
+    Object.assign(p, { x: boss.x, y: boss.y + 140, picks: 0, offer: null });
+    const events = [];
+    for (let i = 0; i < 60 * 40; i++) {
+      Object.assign(p, { safe: 1, hp: p.max, wait: 9 });
+      game.step(1 / 60);
+      events.push(...game.events.splice(0));
+      if (i === 60 || i === 600) {
+        boss.hp = boss.max * (i === 60 ? 0.5 : 0.2);
+      }
+      if (i === 62) {
+        const { hp } = boss;
+        game.strike(p, boss, 1e6);
+        assert.equal(boss.hp, hp, 'untouchable for a moment');
+      }
+      assert.ok(game.monsters.length < 60, `${boss.type} floods the arena`);
+      assert.ok(game.monsters.every((m) => Number.isFinite(m.x + m.y + m.hp)));
+    }
+    assert.deepEqual(events.filter(([type]) => type === 'phase').map((event) => event[2]), [1, 2], boss.type);
+    boss.guard = 0;
+    game.strike(p, boss, 1e9);
+    assert.equal(game.goal.left, 0);
+    assert.ok(p.fine > 0 || p.offer.fine, 'a rare card now or after the current choice');
+    assert.ok(!game.monsters.some((m) => m.hp > 0 && !m.prop && m.room === boss.room), 'the helpers are gone');
+  }
+  assert.equal(bosses.size, BIOMES);
+});
+
+test('dark floors: torches burn down, bowls give light, shadows fear it', () => {
+  const game = new CryptGame(null, () => 0.5);
+  const p = begin(game);
+  game.floor = 2;
+  game.nextFloor();
+  assert.equal(game.quirk, 'dunkel');
+  Object.assign(game, { monsters: [], loot: [] });
+  const bowl = game.bowls.find((o) => !o.lit);
+  Object.assign(p, { x: bowl.x, y: bowl.y, torch: 0 });
+  game.stepDark(1);
+  assert.equal(bowl.lit, false, 'nothing to light it with');
+  p.torch = 0.5;
+  game.stepDark(1);
+  assert.deepEqual([bowl.lit, p.torch], [true, 1]);
+  const shadow = Object.assign(game.spawn('schatten', bowl.x, bowl.y, 0), { hp: 100, max: 100 });
+  const bright = game.bonus(p, shadow);
+  bowl.lit = false;
+  p.torch = 0;
+  Object.assign(shadow, { x: p.x + 200 });
+  assert.ok(game.bonus(p, shadow) < bright / 2);
+  assert.equal(game.nearestMonster(p, 400), null, 'nobody can aim at what they do not see');
+  assert.equal(game.snapshot().d[1].length, game.bowls.length);
+});
+
+test('every region has a song whose melody fits its chords, and it grows with the danger', () => {
+  const { SONGS, CAMP, notesAt, tempoOf } = cryptScore();
+  assert.equal(CAMP, BIOMES);
+  assert.equal(new Set(SONGS.map(({ name }) => name)).size, BIOMES + 1);
+  for (const song of SONGS) {
+    for (const part of ['A', 'B']) {
+      assert.equal(song[part].length, song.bar * 2, `${song.name}: four full bars`);
+      song.chords[part].forEach((chord, bar) => {
+        const first = song[part][(bar * song.bar) / 2];
+        assert.ok(!first || [0, 2, 4].includes((first[0] - chord + 14) % 7), `${song.name} ${part}: bar ${bar + 1} starts outside its chord`);
+      });
+    }
+    for (const pattern of [song.run, ...song.low, ...song.drums.flatMap(Object.values)]) {
+      assert.equal(pattern.length, song.bar, song.name);
+    }
+    const count = (energy, dark = false) => {
+      let sum = 0;
+      for (let step = 0; step < song.bar * 32; step++) {
+        const notes = notesAt(song, step, energy, dark);
+        sum += notes.length;
+        assert.ok(notes.every(([, midi, length, volume]) => midi >= 0 && midi < 100 && length > 0 && volume > 0));
+      }
+      return sum;
+    };
+    if (song !== SONGS[CAMP]) {
+      const [calm, fight, boss, , wild] = [0, 1, 2, 3, 4].map((energy) => count(energy));
+      assert.ok(count(0, true) < calm && calm < fight && fight < boss && boss < wild, song.name);
+      assert.ok(tempoOf(song, 4) > tempoOf(song, 2) && tempoOf(song, 2) > tempoOf(song, 1));
+    }
+  }
 });

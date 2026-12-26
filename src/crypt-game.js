@@ -1,6 +1,6 @@
 import { Tally } from './tally.js';
 import { Roster } from './roster.js';
-import { biomeOf, digFloor, WALKABLE } from './crypt-map.js';
+import { biomeOf, digFloor, isArena, WALKABLE } from './crypt-map.js';
 import { moveHero } from './motion.js';
 
 /** Playable classes. Shared with the browser. */
@@ -99,7 +99,7 @@ const STOCK = { shop: ['trank', 'karte', 'wuerfel'], altar: ['blut', 'fluch', 'g
 /** Peculiarities of a floor: name and text. Shared with the browser. */
 export const QUIRKS = {
   '': ['', ''],
-  dunkel: ['Stromausfall', 'Ihr seht kaum etwas'],
+  dunkel: ['Finsternis', 'Fackeln brennen ab. Zündet Feuerschalen an, im Dunkeln sind Gegner stärker'],
   gold: ['Goldrausch', 'Doppeltes Gold'],
   horde: ['Gedränge', 'Viel mehr, aber schwächere Gegner'],
   bumm: ['Gärgase', 'Gegner explodieren, Abstand halten'],
@@ -148,6 +148,16 @@ const MONSTERS = {
   hexe: [30, 98, 7, 300, 2.6, 16, 3],
   koch: [38, 88, 13, 330, 2.7, 18, 3],
   ruestung: [85, 74, 17, 52, 1.6, 21, 4],
+  wolf: [22, 176, 8, 38, 1.2, 15, 1.6],
+  eule: [17, 150, 7, 34, 1.3, 13, 1.4],
+  stumpf: [74, 66, 16, 50, 1.7, 21, 4],
+  fisch: [15, 182, 7, 34, 0.9, 13, 1.2],
+  qualle: [30, 70, 12, 62, 2.4, 17, 2.2],
+  krabbe: [70, 96, 14, 46, 1.4, 20, 3.5],
+  drohne: [20, 116, 7, 280, 1.8, 13, 1.8],
+  alien: [30, 156, 10, 38, 0.9, 16, 2],
+  roboter: [80, 62, 9, 310, 2.5, 21, 4.5],
+  schatten: [26, 128, 9, 36, 1.1, 15, 2.2],
   nest: [120, 0, 0, 0, 4.2, 26, 6],
   fass: [1, 0, 0, 0, 9, 15, 0],
   kiste: [8, 0, 0, 0, 9, 16, 0],
@@ -158,16 +168,38 @@ const BOSSES = {
   pilzmutter: [390, 52, 14, 320, 2.2, 36, 14],
   graf: [310, 108, 12, 380, 1.9, 28, 14],
   kuechenchef: [380, 104, 16, 62, 1.4, 34, 14],
+  eiche: [430, 50, 17, 70, 1.7, 40, 14],
+  krake: [390, 72, 14, 66, 1.5, 38, 14],
+  hirn: [340, 88, 12, 380, 2, 34, 14],
 };
-const FLYING = new Set(['geist', 'fledermaus']);
-/* Inhabitants of each region with their weights, its boss, and the kind that comes as elite, guard or key bearer */
+const FLYING = new Set(['geist', 'fledermaus', 'eule', 'fisch', 'qualle', 'drohne', 'schatten', 'hirn']);
+/* These jump at their victim from a distance */
+const LEAPERS = new Set(['spinne', 'wolf']);
+/* These shoot; the number of shots at once */
+const SHOOTERS = { skelett: 1, hexe: 1, drohne: 1, roboter: 3, graf: 5, hirn: 5 };
+/* A boss level is one long fight, so bosses endure more than their basic value says */
+const BOSS_HEALTH = 1.35;
+/* Below these shares of its health a boss starts its next phase */
+const PHASES = [0.66, 0.33];
+/* Dark floors: seconds a torch burns, sight with a fresh torch and without any, and light of a burning bowl */
+const TORCH_TIME = 50;
+const TORCH_LIGHT = 330;
+const NO_LIGHT = 115;
+const BOWL_LIGHT = 270;
+/* Inhabitants of each region with their weights, in the order of `STYLES` in `crypt-map.js`, its boss, and the kind that comes as elite, guard or key bearer */
 const REGIONS = [
   { crowd: { ratte: 10, spinne: 5, schleim: 5 }, boss: 'koenig', elite: 'spinne' },
   { crowd: { schleim: 8, ratte: 5, fledermaus: 6, hexe: 2 }, boss: 'glibber', elite: 'schleim' },
   { crowd: { pilz: 6, spinne: 7, geist: 3, hexe: 3 }, boss: 'pilzmutter', elite: 'hexe' },
   { crowd: { skelett: 8, geist: 6, fledermaus: 5, ruestung: 3 }, boss: 'graf', elite: 'ruestung' },
   { crowd: { koch: 6, ruestung: 4, ratte: 6, skelett: 4, pilz: 3 }, boss: 'kuechenchef', elite: 'koch' },
+  { crowd: { wolf: 8, eule: 6, stumpf: 3, spinne: 4 }, boss: 'eiche', elite: 'stumpf' },
+  { crowd: { fisch: 9, qualle: 5, krabbe: 4, schleim: 2 }, boss: 'krake', elite: 'krabbe' },
+  { crowd: { alien: 8, drohne: 6, roboter: 3, schleim: 2 }, boss: 'hirn', elite: 'roboter' },
 ];
+/* Fields of a monster and of a floor that are kept while a run is interrupted */
+const MONSTER_NUMBERS = ['id', 'x', 'y', 'hp', 'max', 'speed', 'damage', 'range', 'pause', 'radius', 'xp', 'room'];
+const MONSTER_FLAGS = ['boss', 'elite', 'goal', 'greedy', 'prop'];
 /* Spikes come out for the first part of every period, in seconds. The browser draws the same rhythm. */
 const SPIKE_PERIOD = 2.6;
 const SPIKE_TIME = 0.8;
@@ -226,9 +258,9 @@ export class CryptGame extends Roster {
       }
     }
     const run = saved?.run;
-    /** Start of the deepest floor of an unfinished run, to continue later. @type {any} */
+    /** An unfinished run to continue later, with the floor as the heroes left it in `place`. @type {any} */
     this.checkpoint = Number.isInteger(run?.floor) && run.floor > 0 && Number.isInteger(run.level) && run.level > 0
-      ? { id: String(run.id), floor: run.floor, level: run.level, xp: Number(run.xp) || 0, kills: Number(run.kills) || 0, earned: Number(run.earned) || 0 } : null;
+      ? { id: String(run.id), floor: run.floor, level: run.level, xp: Number(run.xp) || 0, kills: Number(run.kills) || 0, earned: Number(run.earned) || 0, place: this.cleanPlace(run.place) } : null;
     /** Who has contributed what. @type {Tally} */
     this.tally = new Tally(COUNTERS, saved?.tally);
     this.time = 0;
@@ -266,11 +298,13 @@ export class CryptGame extends Roster {
       this.profiles.set(profile.token, profile);
       profile.name = p.name;
     }
-    Object.assign(p, { profile, kind: profile.kind, cards: {}, picks: 0, offer: null, panel: '', used: {}, ready: bot, joined: this.time, touched: true, x: 0, y: 0, vx: 0, vy: 0, radius: 15 });
+    const known = bot ? null : this.heroOf(profile);
+    Object.assign(p, { profile, kind: known?.kind || profile.kind, returned: Boolean(known), torch: 1, cards: {}, picks: 0, offer: null, panel: '', used: {}, ready: bot, joined: this.time, touched: true, x: 0, y: 0, vx: 0, vy: 0, radius: 15 });
     p.tally = this.tally.enter(bot ? `bot:${p.name}` : profile.token, p.name);
     this.outfit(p);
     if (this.phase === 'run') {
-      this.equip(p);
+      this.equip(p, this.floor);
+      p.hp = p.returned ? p.max * Math.max(0.3, known.health || 1) : p.max;
       const friend = [...this.players.values()].find((o) => o !== p && o.hp > 0);
       Object.assign(p, friend ? { x: friend.x, y: friend.y } : this.startPoint(0));
       p.safe = 3;
@@ -280,15 +314,14 @@ export class CryptGame extends Roster {
   }
 
   /**
-   * Removes a player; gold and upgrades stay in the profile.
+   * Removes a player; gold, upgrades and the cards of the run stay in the profile.
    *
    * @param {number} id - Player id.
    */
   removePlayer(id) {
     this.changed = true;
-    const p = this.players.get(id);
-    if (p && this.phase === 'run' && this.humanCount() > 1) {
-      this.remember(p);
+    if (this.players.has(id)) {
+      this.keepRun();
     }
     if (this.deletePlayer(id)) {
       this.openCamp();
@@ -333,7 +366,7 @@ export class CryptGame extends Roster {
       return;
     }
     if (message.t === 'class' && typeof message.id === 'string' && Object.hasOwn(CLASSES, message.id)
-      && (this.phase === 'camp' || this.time - p.joined < 25)) {
+      && !p.returned && (this.phase === 'camp' || this.time - p.joined < 25)) {
       p.kind = message.id;
       p.profile.kind = message.id;
       this.outfit(p);
@@ -342,10 +375,12 @@ export class CryptGame extends Roster {
     } else if (message.t === 'card' && p.offer && Number.isInteger(message.n) && p.offer[message.n]) {
       this.takeCard(p, p.offer[message.n]);
     } else if (message.t === 'reroll' && p.offer && p.dice > 0) {
+      const { offer } = p;
       p.dice--;
-      p.fine += p.offer.fine ? 1 : 0;
+      p.fine += offer.fine ? 1 : 0;
       p.offer = null;
-      this.offerCards(p);
+      this.offerCards(p, offer);
+      this.changed = true;
     } else if (message.t === 'deal' && p.panel && p.hp > 0 && typeof message.id === 'string') {
       this.makeDeal(p, message.id);
     } else if (message.t === 'forever' && this.phase === 'camp' && typeof message.id === 'string' && Object.hasOwn(FOREVER, message.id)) {
@@ -369,6 +404,10 @@ export class CryptGame extends Roster {
       }
     } else if (message.t === 'fresh' && this.phase === 'camp' && this.checkpoint) {
       this.checkpoint = null;
+      for (const o of this.players.values()) {
+        o.returned = false;
+        o.touched = true;
+      }
       this.changed = true;
       this.dirty = true;
     } else if (message.t === 'ready' && this.phase === 'camp') {
@@ -410,6 +449,7 @@ export class CryptGame extends Roster {
     }
     this.wakeRooms();
     this.stepRooms(dt);
+    this.stepDark(dt);
     for (const m of [...this.monsters]) {
       if (m.awake && !m.prop && m.hp > 0) {
         this.stepMonster(m, dt);
@@ -430,7 +470,7 @@ export class CryptGame extends Roster {
   info() {
     return {
       t: 'info', bots: this.botsEnabled, phase: this.phase, record: this.record, summary: this.summary, resume: this.checkpoint?.floor ?? 0,
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: p.bot, score: 0, kind: p.kind, ready: p.ready })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: p.bot, score: 0, kind: p.kind, ready: p.ready, bound: p.returned })),
     };
   }
 
@@ -458,7 +498,7 @@ export class CryptGame extends Roster {
     }
     if (this.phase === 'run') {
       const heroes = [...this.players.values()];
-      const near = (m) => heroes.some((p) => Math.abs(p.x - m.x) < 760 && Math.abs(p.y - m.y) < 760);
+      const near = (m) => m.boss || heroes.some((p) => Math.abs(p.x - m.x) < 760 && Math.abs(p.y - m.y) < 760);
       Object.assign(message, {
         f: this.floor, l: this.level, xp: Math.min(1, r((this.xp / this.xpNeeded()) * 100) / 100), open: this.exitOpen ? 1 : 0, seen: this.seen,
         p: heroes.map((p) => [
@@ -469,12 +509,15 @@ export class CryptGame extends Roster {
         ]),
         m: this.monsters.filter(near).map((m) => [
           m.id, m.type, r(m.x), r(m.y), r((m.hp / m.max) * 100) / 100,
-          (m.awake ? 1 : 0) | (m.windup > 0 ? 2 : 0) | (m.frozen > 0 ? 4 : 0) | (m.poison > 0 ? 8 : 0) | (m.elite ? 16 : 0) | (m.goal ? 32 : 0),
+          (m.awake ? 1 : 0) | (m.windup > 0 ? 2 : 0) | (m.frozen > 0 ? 4 : 0) | (m.poison > 0 ? 8 : 0) | (m.elite ? 16 : 0) | (m.goal ? 32 : 0) | (m.guard > 0 ? 64 : 0),
         ]),
         g: [this.goal.kind, this.goal.left, this.goal.total],
         pl: this.plates.map((o) => [o.x, o.y, o.until > this.time ? 1 : 0]),
         o: this.loot.map((o) => [o.id, o.kind, r(o.x), r(o.y)]),
       });
+      if (this.dark) {
+        message.d = [heroes.map((p) => r(p.torch * 100) / 100), this.bowls.map((o) => [o.x, o.y, o.lit ? 1 : 0])];
+      }
     }
     return message;
   }
@@ -495,6 +538,7 @@ export class CryptGame extends Roster {
       t: 'me', gold: Math.floor(p.profile.gold), forever: p.profile.forever, cards: p.cards, offer: p.offer, picks: p.picks, dice: p.dice ?? 0,
       panel: p.panel ? { kind: p.panel, deals: STOCK[p.panel].map((id) => [id, this.priceOf(p, id), p.used[id] ? 1 : 0]) } : null,
       speed: p.speed, range: p.range, kind: p.kind, dashPause: p.dashPause, skills: this.unlocked(p),
+      kept: this.phase === 'camp' ? this.heroOf(p.profile)?.cards ?? null : null,
     };
   }
 
@@ -504,7 +548,87 @@ export class CryptGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
+    this.keepRun();
     return { record: this.record, run: this.checkpoint, tally: this.tally.save(), ...(!this.home && { profiles: [...this.profiles.values()] }) };
+  }
+
+  /* ---------- Interrupting and continuing a run ---------- */
+
+  /** What a profile has collected in the current or interrupted run, or `null`. */
+  heroOf(profile) {
+    const id = this.phase === 'run' ? this.runId : this.checkpoint?.id;
+    return id && Object.hasOwn(profile.heroes, id) ? profile.heroes[id] : null;
+  }
+
+  /** Keeps cards, level and the floor together. If only one of them went back in time, gold and cards would drift apart. */
+  keepRun() {
+    if (this.phase !== 'run') {
+      return;
+    }
+    const heroes = [...this.players.values()];
+    heroes.filter((p) => !p.bot).forEach((p) => this.remember(p));
+    const at = heroes.find((p) => p.hp > 0) ?? heroes[0];
+    const pick = (o, keys) => Object.fromEntries(keys.filter((key) => o[key]).map((key) => [key, o[key]]));
+    this.checkpoint = {
+      id: this.runId, floor: this.floor, level: this.level, xp: this.xp, kills: this.kills, earned: this.earned,
+      place: at && {
+        crowd: heroes.length, x: at.x, y: at.y, quirk: this.quirk, map: this.map, goal: this.goal, seen: this.seen, exitOpen: this.exitOpen,
+        plates: this.plates, waves: this.waves, loot: this.loot, bowls: this.bowls,
+        monsters: this.monsters.filter((m) => m.hp > 0).map((m) => ({ type: m.type, phase: m.phase, ...pick(m, [...MONSTER_NUMBERS, ...MONSTER_FLAGS, 'nest']) })),
+      },
+    };
+  }
+
+  /** Checks an interrupted floor from a save file. Without a usable one the floor is dug again. */
+  cleanPlace(place) {
+    const numbers = (o, keys) => keys.every((key) => o[key] === undefined || Number.isFinite(o[key]));
+    const list = (value, valid) => Array.isArray(value) && value.every((o) => o && valid(o));
+    const map = place?.map;
+    const { goal } = place ?? {};
+    const inside = (o) => Number.isFinite(o.x) && Number.isFinite(o.y) && o.x > 0 && o.y > 0 && o.x < map.w * map.tile && o.y < map.h * map.tile;
+    const usable = map && Number.isInteger(map.w) && Number.isInteger(map.h) && map.tile === 48 && typeof map.cells === 'string' && map.cells.length === map.w * map.h
+      && REGIONS[map.biome] && list(map.rooms, (o) => numbers(o, ['x', 'y', 'w', 'h']) && Array.isArray(o.links)) && map.rooms.some((o) => o.kind === 'exit') && Array.isArray(map.torches)
+      && inside(place) && Object.hasOwn(QUIRKS, place.quirk) && goal && ['guard', 'keys', 'nests', 'boss'].includes(goal.kind) && Number.isInteger(goal.left) && Number.isInteger(goal.total)
+      && Array.isArray(place.seen) && place.seen.every((n) => map.rooms[n]) && place.crowd > 0
+      && [place.plates, place.waves, place.bowls].every((o) => list(o, (e) => map.rooms[e.room])) && list(place.loot, inside)
+      && list(place.monsters, (m) => (Object.hasOwn(MONSTERS, m.type) || Object.hasOwn(BOSSES, m.type)) && inside(m) && map.rooms[m.room ?? 0] && m.hp > 0 && m.max > 0 && numbers(m, MONSTER_NUMBERS));
+    return usable ? place : null;
+  }
+
+  /** Puts everybody back on the interrupted floor. The monsters fall asleep, so nobody is attacked while still loading. */
+  returnTo(place) {
+    this.floor++;
+    this.map = structuredClone(place.map);
+    this.region = REGIONS[this.map.biome];
+    const { quirk, goal, seen, exitOpen, waves, loot, bowls, plates, monsters } = structuredClone(place);
+    Object.assign(this, { quirk, goal, seen, exitOpen: exitOpen === true, waves, loot, bowls, dark: quirk === 'dunkel', plates: plates.map((o) => ({ ...o, until: 0 })), shots: [], zones: [], flowWait: 0, exitHold: 0 });
+    // The group may have a different size now.
+    const others = this.players.size - 1;
+    const tough = (1 + 0.52 * others) / (1 + 0.52 * (place.crowd - 1));
+    const fierce = (1 + 0.15 * others) / (1 + 0.15 * (place.crowd - 1));
+    this.monsters = monsters.map((m) => {
+      const [hp, speed, damage, range, pause, radius, xp] = MONSTERS[m.type] ?? BOSSES[m.type];
+      return {
+        max: hp, speed, damage, range, pause, radius, xp, room: 0, boss: false, phase: 0, ...m, hp: m.hp * (m.prop ? 1 : tough), ...(!m.prop && { max: m.max * tough }), damage: (m.damage ?? 0) * fierce, ...this.calm(),
+      };
+    });
+    this.nextId = Math.max(this.nextId, ...[...monsters, ...loot].map((o) => (o.id ?? 0) + 1));
+    let index = 0;
+    for (const p of this.players.values()) {
+      const turn = index * 2.4;
+      const [x, y] = this.freeSpot(place.x + (index ? Math.cos(turn) * 34 : 0), place.y + (index ? Math.sin(turn) * 34 : 0), 15);
+      index++;
+      const hero = p.bot ? null : this.heroOf(p.profile);
+      Object.assign(p, { x, y, vx: 0, vy: 0, dash: 0, safe: 3, revive: 0, spin: 0, panel: '', torch: 1, touched: true });
+      p.hp = p.max * Math.max(0.3, hero?.health || 1);
+    }
+    this.events.push(['floor', this.floor, this.quirk, this.goal.kind, this.goal.total]);
+    this.freshMap = true;
+  }
+
+  /** State of a monster that has not noticed anybody yet. */
+  calm() {
+    return { vx: 0, vy: 0, wait: 0.5 + this.random() * 0.8, awake: false, windup: 0, frozen: 0, poison: 0, poisonBy: null, dash: 0, mode: 0, special: 3, guard: 0 };
   }
 
   /* ---------- Run and floors ---------- */
@@ -517,7 +641,10 @@ export class CryptGame extends Roster {
     this.shots = [];
     this.zones = [];
     this.loot = [];
+    this.dark = false;
+    this.bowls = [];
     for (const p of this.players.values()) {
+      p.returned = !p.bot && Boolean(this.heroOf(p.profile));
       p.ready = p.bot;
       p.cards = {};
       p.picks = 0;
@@ -538,12 +665,28 @@ export class CryptGame extends Roster {
     this.kills = from.kills;
     this.earned = from.earned;
     for (const p of this.players.values()) {
-      this.equip(p);
+      this.equip(p, from.floor);
       p.hp = p.max;
       this.offerCards(p);
     }
-    this.nextFloor();
+    if (from.place) {
+      this.returnTo(from.place);
+    } else {
+      this.nextFloor();
+    }
     this.dirty = true;
+  }
+
+  /** Dark floors come early enough to be seen, and the count has his arena without light. */
+  chooseQuirk() {
+    if (isArena(this.floor)) {
+      return REGIONS[biomeOf(this.floor)].boss === 'graf' ? 'dunkel' : '';
+    }
+    if (this.floor === 3 || (this.floor > 3 && this.random() < 0.3)) {
+      return 'dunkel';
+    }
+    const others = Object.keys(QUIRKS).filter((id) => id && id !== 'dunkel');
+    return this.floor > 1 && this.random() < 0.6 ? others[Math.floor(this.random() * others.length)] : '';
   }
 
   nextFloor() {
@@ -552,8 +695,9 @@ export class CryptGame extends Roster {
       this.record = this.floor;
       this.changed = true;
     }
-    const quirks = Object.keys(QUIRKS).filter(Boolean);
-    this.quirk = this.floor > 1 && this.random() < 0.55 ? quirks[Math.floor(this.random() * quirks.length)] : '';
+    this.quirk = this.chooseQuirk();
+    this.dark = this.quirk === 'dunkel';
+    this.bowls = [];
     this.map = digFloor(this.floor, this.random);
     this.region = REGIONS[biomeOf(this.floor)];
     this.plates = [];
@@ -570,16 +714,13 @@ export class CryptGame extends Roster {
     this.exitHold = 0;
     let index = 0;
     for (const p of this.players.values()) {
-      Object.assign(p, this.startPoint(index++), { vx: 0, vy: 0, dash: 0, safe: 2, revive: 0, spin: 0, panel: '', used: {}, touched: true });
+      Object.assign(p, this.startPoint(index++), { vx: 0, vy: 0, dash: 0, safe: 2, revive: 0, spin: 0, panel: '', used: {}, torch: 1, touched: true });
       p.hp = p.hp <= 0 ? p.max * 0.5 : Math.min(p.max, p.hp + p.max * 0.25);
     }
     this.map.rooms.forEach((room, i) => this.furnish(room, i));
     this.events.push(['floor', this.floor, this.quirk, this.goal.kind, this.goal.total]);
     this.freshMap = true;
-    this.checkpoint = { id: this.runId, floor: this.floor, level: this.level, xp: this.xp, kills: this.kills, earned: this.earned };
-    for (const p of this.players.values()) {
-      this.remember(p);
-    }
+    this.keepRun();
     this.changed = true;
   }
 
@@ -587,7 +728,10 @@ export class CryptGame extends Roster {
   remember(p) {
     const { heroes } = p.profile;
     delete heroes[this.runId];
-    heroes[this.runId] = { level: this.level, cards: { ...p.cards }, ...Object.fromEntries(RUN_FIELDS.map((field) => [field, p[field] ?? 0])) };
+    heroes[this.runId] = {
+      level: this.level, kind: p.kind, floor: this.floor, health: Math.max(0, p.hp / p.max), used: Object.keys(p.used), offer: p.offer ? [...p.offer] : null, offerFine: Boolean(p.offer?.fine), cards: { ...p.cards },
+      ...Object.fromEntries(RUN_FIELDS.map((field) => [field, p[field] ?? 0])),
+    };
     // Everybody can be in several unfinished runs, one per lobby. The oldest ones are forgotten.
     for (const run of Object.keys(heroes).slice(0, -HERO_LIMIT)) {
       delete heroes[run];
@@ -595,16 +739,21 @@ export class CryptGame extends Roster {
   }
 
   /** Gives a hero the cards from earlier in this run; newcomers catch up with most of what the others have. */
-  equip(p) {
+  equip(p, floor) {
     const hero = Object.hasOwn(p.profile.heroes, this.runId) ? p.profile.heroes[this.runId] : null;
     const known = hero !== null;
+    p.returned = known;
+    p.kind = (known && hero.kind) || p.kind;
     p.cards = known ? { ...hero.cards } : {};
     p.offer = null;
+    p.used = known && hero.floor === floor ? Object.fromEntries((hero.used ?? []).map((id) => [id, true])) : {};
     for (const field of RUN_FIELDS) {
       p[field] = known ? hero[field] ?? 0 : 0;
     }
     if (known) {
       p.picks += Math.max(0, this.level - hero.level);
+      // The same cards as before the break, otherwise reloading the page would be a free shuffle.
+      p.offer = hero.offer && p.picks > 0 ? Object.assign([...hero.offer], { fine: hero.offerFine }) : null;
     } else {
       const ever = p.profile.forever;
       Object.assign(p, { picks: Math.floor((this.level - 1) * 0.8) + (ever.start ?? 0), spare: ever.leben2 ?? 0, dice: ever.wuerfel ?? 0 });
@@ -614,8 +763,11 @@ export class CryptGame extends Roster {
 
   cleanHero(hero) {
     const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+    const known = (list, table) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string' && Object.hasOwn(table, id)) : []);
+    const offer = known(hero?.offer, CARDS);
     return {
-      level: count(hero?.level), ...Object.fromEntries(RUN_FIELDS.map((field) => [field, count(hero?.[field])])),
+      level: count(hero?.level), kind: Object.hasOwn(CLASSES, hero?.kind) ? hero.kind : '', floor: count(hero?.floor), health: hero?.health > 0 && hero.health <= 1 ? hero.health : 0,
+      used: known(hero?.used, DEALS), offer: offer.length > 0 ? offer : null, offerFine: hero?.offerFine === true, ...Object.fromEntries(RUN_FIELDS.map((field) => [field, count(hero?.[field])])),
       cards: Object.fromEntries(Object.entries(hero?.cards ?? {}).filter(([id, n]) => Object.hasOwn(CARDS, id) && count(n)).map(([id, n]) => [id, Math.min(CARDS[id][3], n)])),
     };
   }
@@ -631,7 +783,7 @@ export class CryptGame extends Roster {
 
   /** Even floors end with the boss of the region, on the others the way to the stairs varies. */
   chooseGoal() {
-    if (this.floor % 2 === 0) {
+    if (isArena(this.floor)) {
       return { kind: 'boss', left: 1, total: 1 };
     }
     const kind = this.floor === 1 ? 'guard' : ['guard', 'keys', 'nests'][Math.floor(this.random() * 3)];
@@ -649,6 +801,9 @@ export class CryptGame extends Roster {
   furnish(room, index) {
     const [x, y] = this.middle(room);
     const { kind } = this.goal;
+    if (this.dark) {
+      this.placeBowls(room, index);
+    }
     if (room.kind !== 'start' && room.kind !== 'exit') {
       this.placeProps(room, index);
     }
@@ -686,10 +841,45 @@ export class CryptGame extends Roster {
     this.populate(room, index, { chest: 0.7, elite: 0.5, trap: 0.35, exit: 0.6 }[room.kind] ?? (room.goal ? 0.75 : 1), false);
   }
 
+  /** Bowls to light on dark floors. The first one already burns, so everybody sees what they are for. */
+  placeBowls(room, index) {
+    const big = room.w * room.h > 300;
+    const spots = room.kind === 'start' ? [[0.5, 0.2]] : big ? [[0.12, 0.5], [0.5, 0.12], [0.88, 0.5], [0.5, 0.88]] : [[0.25, 0.3], [0.75, 0.7]];
+    for (const [u, v] of spots) {
+      const [x, y] = this.freeSpot((room.x + room.w * u) * this.map.tile, (room.y + room.h * v) * this.map.tile, 16);
+      this.bowls.push({ x: Math.round(x), y: Math.round(y), lit: room.kind === 'start', room: index });
+    }
+  }
+
+  /** Torches burn down, bowls light them again and the other way round. */
+  stepDark(dt) {
+    if (!this.dark) {
+      return;
+    }
+    for (const p of this.players.values()) {
+      p.torch = Math.max(0, p.torch - dt / TORCH_TIME);
+      const bowl = p.hp > 0 && this.bowls.find((o) => Math.hypot(o.x - p.x, o.y - p.y) < 74);
+      if (bowl && !bowl.lit && p.torch > 0) {
+        bowl.lit = true;
+        this.events.push(['light', bowl.x, bowl.y]);
+        this.earn(2 + this.floor * 0.4);
+      }
+      if (bowl?.lit) {
+        p.torch = 1;
+      }
+    }
+  }
+
+  /** Whether a place is in the light. Without darkness it always is. */
+  isLit(x, y) {
+    return !this.dark || this.bowls.some((o) => o.lit && Math.hypot(o.x - x, o.y - y) < BOWL_LIGHT * 0.8)
+      || [...this.players.values()].some((p) => p.hp > 0 && Math.hypot(p.x - x, p.y - y) < (p.torch > 0 ? NO_LIGHT + (TORCH_LIGHT - NO_LIGHT) * Math.sqrt(p.torch) : NO_LIGHT) * 0.8);
+  }
+
   /** Fills a room with monsters of the region that suit the size of the group. */
   populate(room, index, share, awake) {
     const count = Math.min(26, Math.round((3.2 + this.floor * 0.5 + this.players.size * 1.5) * share * (this.quirk === 'horde' ? 1.9 : 1)));
-    const crowd = Object.entries(this.region.crowd);
+    const crowd = Object.entries({ ...this.region.crowd, ...(this.dark && { schatten: 6 }) });
     for (let i = 0; i < count; i++) {
       let rest = this.random() * crowd.reduce((sum, [, weight]) => sum + weight, 0);
       const [type] = crowd.find(([, weight]) => (rest -= weight) < 0) ?? crowd[0];
@@ -744,10 +934,10 @@ export class CryptGame extends Roster {
     const boss = Object.hasOwn(BOSSES, type);
     const others = this.players.size - 1;
     const crowd = boss ? 1 + 0.75 * others : 1 + 0.52 * others;
-    const max = hp * TOUGH[this.difficulty] * healthOn(this.floor) * crowd * (this.quirk === 'horde' && !boss ? 0.6 : 1);
+    const max = hp * (boss ? BOSS_HEALTH : 1) * TOUGH[this.difficulty] * healthOn(this.floor) * crowd * (this.quirk === 'horde' && !boss ? 0.6 : 1);
     const m = {
-      id: this.nextId++, type, x, y, vx: 0, vy: 0, hp: max, max, speed: speed * (0.92 + this.random() * 0.16) * (this.quirk === 'mond' ? 1.25 : 1), damage: damage * FIERCE[this.difficulty] * (1 + others * 0.15) * damageOn(this.floor),
-      range, pause, wait: 0.5 + this.random() * 0.8, radius, xp, room, boss, awake: false, windup: 0, frozen: 0, poison: 0, poisonBy: null, dash: 0, mode: 0, special: 3,
+      id: this.nextId++, type, x, y, hp: max, max, speed: speed * (0.92 + this.random() * 0.16) * (this.quirk === 'mond' ? 1.25 : 1), damage: damage * FIERCE[this.difficulty] * (1 + others * 0.15) * damageOn(this.floor),
+      range, pause, radius, xp, room, boss, phase: 0, ...this.calm(),
     };
     [m.x, m.y] = this.freeSpot(x, y, Math.min(radius, 20));
     this.monsters.push(m);
@@ -1037,7 +1227,7 @@ export class CryptGame extends Roster {
     p.touched = true;
   }
 
-  offerCards(p) {
+  offerCards(p, before = []) {
     if (p.offer || p.picks <= 0) {
       return;
     }
@@ -1045,7 +1235,10 @@ export class CryptGame extends Roster {
     p.fine -= fine ? 1 : 0;
     const luck = (p.cards.keks ?? 0) + (p.profile.forever.glueck ?? 0) * 0.7 + (this.quirk === 'markt' ? 3 : 0);
     const weights = [fine ? 0 : 70, 24 + luck * 7, 3 + luck * 1.6 + this.floor * 0.3];
-    const open = Object.keys(CARDS).filter((id) => (p.cards[id] ?? 0) < CARDS[id][3] && (!CARDS[id][5] || CARDS[id][5] === p.kind));
+    const usable = Object.keys(CARDS).filter((id) => (p.cards[id] ?? 0) < CARDS[id][3] && (!CARDS[id][5] || CARDS[id][5] === p.kind));
+    // Shuffling promises other cards, so the old ones only come back if there is nothing else.
+    const others = usable.filter((id) => !before.includes(id));
+    const open = others.length > 3 ? others : usable;
     const offer = [];
     while (offer.length < 3 + (p.profile.forever.wahl ?? 0) && open.length > 0) {
       let rest = this.random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -1066,6 +1259,7 @@ export class CryptGame extends Roster {
     p.picks--;
     p.offer = null;
     p.spare += id === 'phoenix' ? 1 : 0;
+    this.changed = true;
     this.outfit(p);
     this.offerCards(p);
   }
@@ -1174,6 +1368,9 @@ export class CryptGame extends Roster {
 
   /** Takes health from a monster and counts it for a hero. More than the monster has left does not count. */
   wound(p, m, amount) {
+    if (m.guard > 0) {
+      return;
+    }
     if (!m.prop) {
       const real = Math.min(amount, Math.max(0, m.hp));
       this.tally.add(p.tally, 'damage', real);
@@ -1211,7 +1408,7 @@ export class CryptGame extends Roster {
     let nearest = range;
     for (const m of this.monsters) {
       const distance = Math.hypot(m.x - p.x, m.y - p.y) - m.radius;
-      if (m.hp > 0 && !m.prop && distance < nearest && this.sees(p, m)) {
+      if (m.hp > 0 && !m.prop && distance < nearest && (distance < NO_LIGHT || this.isLit(m.x, m.y)) && this.sees(p, m)) {
         nearest = distance;
         best = m;
       }
@@ -1398,6 +1595,9 @@ export class CryptGame extends Roster {
   /** Bonus damage from cards that depend on the situation. */
   bonus(p, m) {
     const card = (id) => p.cards[id] ?? 0;
+    if (m.type === 'schatten' && !this.isLit(m.x, m.y)) {
+      return 0.25;
+    }
     let factor = 1 + card('wut') * 0.5 * (1 - Math.max(0, p.hp) / p.max);
     factor += m.hp >= m.max ? card('ueber') * 0.5 : 0;
     factor += m.hp < m.max * 0.3 ? card('henker') * 0.6 : 0;
@@ -1415,6 +1615,9 @@ export class CryptGame extends Roster {
       return;
     }
     const card = (id) => p.cards[id] ?? 0;
+    if (m.guard > 0) {
+      return;
+    }
     const crit = this.random() < p.crit;
     const value = damage * this.bonus(p, m) * (crit ? 2.2 : 1) * (0.9 + this.random() * 0.2);
     this.wound(p, m, value);
@@ -1464,6 +1667,8 @@ export class CryptGame extends Roster {
       this.zone(m.x, m.y, 115, 0.28, 14 * damageOn(this.floor));
       this.zones.at(-1).blast = 48 * healthOn(this.floor);
       this.zones.at(-1).by = p;
+    } else if (this.dark && this.random() < 0.5) {
+      this.drop('fackel', m.x, m.y);
     } else if (this.random() < 0.25) {
       this.drop('heart', m.x, m.y);
     } else {
@@ -1495,11 +1700,14 @@ export class CryptGame extends Roster {
     if (m.greedy) {
       this.earn(18 + this.floor * 4);
     }
+    if (m.boss) {
+      this.endArena(m);
+    }
     // Everybody gets the same gold and experience; crowds meet more monsters, so shares are smaller.
     const crowd = 1 + (this.players.size - 1) * 0.42;
-    const gold = (m.boss ? 14 : m.xp * 0.8) * (1 + this.floor * 0.12) * (this.quirk === 'gold' ? 2 : 1) / (m.boss ? 1 : crowd);
+    const gold = (m.boss ? 42 : m.xp * 0.8) * (1 + this.floor * 0.12) * (this.quirk === 'gold' ? 2 : 1) / (m.boss ? 1 : crowd);
     this.earn(gold);
-    this.xp += (m.xp * (this.quirk === 'mond' ? 2 : 1)) / (m.boss ? 1 : crowd);
+    this.xp += m.boss ? 32 + this.floor * 6 : (m.xp * (this.quirk === 'mond' ? 2 : 1)) / crowd;
     while (this.xp >= this.xpNeeded()) {
       this.xp -= this.xpNeeded();
       this.level++;
@@ -1611,12 +1819,16 @@ export class CryptGame extends Roster {
       return;
     }
     m.wait -= dt;
+    if (m.guard > 0) {
+      m.guard -= dt;
+      return;
+    }
     if (m.speed === 0) {
       this.stepNest(m);
       return;
     }
-    const visible = FLYING.has(m.type) || this.sees(m, target);
-    if (m.type === 'spinne' && visible && m.wait <= 0 && m.dash <= 0 && distance > 90 && distance < 230) {
+    const visible = (FLYING.has(m.type) && m.range < 200) || this.sees(m, target);
+    if (LEAPERS.has(m.type) && visible && m.wait <= 0 && m.dash <= 0 && distance > 90 && distance < 230) {
       // Leaps at its victim; the bite follows with the normal attack.
       m.dx = ((target.x - m.x) / distance) * 0.65;
       m.dy = ((target.y - m.y) / distance) * 0.65;
@@ -1624,6 +1836,7 @@ export class CryptGame extends Roster {
       m.wait = 0.25;
     }
     if (m.boss) {
+      this.stepPhase(m);
       this.stepBoss(m, target, dt);
     }
     if (m.windup > 0) {
@@ -1634,7 +1847,7 @@ export class CryptGame extends Roster {
       return;
     }
     if (m.dash <= 0 && visible && m.wait <= 0 && distance < m.range + target.radius) {
-      m.windup = m.type === 'pilz' || m.type === 'koch' ? 0.6 : m.boss ? 0.5 : 0.34;
+      m.windup = m.type === 'pilz' || m.type === 'koch' || m.type === 'qualle' ? 0.6 : m.boss ? 0.5 : 0.34;
       m.wait = m.pause;
       return;
     }
@@ -1659,9 +1872,11 @@ export class CryptGame extends Roster {
     }
     const length = Math.hypot(...way) || 1;
     const chill = target.cards.truhe && distance < 140 ? 1 - 0.2 * target.cards.truhe : 1;
-    const direction = [(way[0] / length) * chill, (way[1] / length) * chill];
+    // The light protects: monsters hesitate in it and get bold in the dark.
+    const mood = !this.dark || m.boss ? 1 : this.isLit(m.x, m.y) ? 0.88 : 1.2;
+    const direction = [(way[0] / length) * chill * mood, (way[1] / length) * chill * mood];
     if (FLYING.has(m.type)) {
-      const sway = m.type === 'fledermaus' ? Math.sin(this.time * 6 + m.id) * 0.9 : 0;
+      const sway = m.type === 'fledermaus' || m.type === 'eule' || m.type === 'fisch' ? Math.sin(this.time * 6 + m.id) * 0.9 : 0;
       m.x += (direction[0] - direction[1] * sway) * m.speed * dt;
       m.y += (direction[1] + direction[0] * sway) * m.speed * dt;
     } else {
@@ -1692,9 +1907,13 @@ export class CryptGame extends Roster {
       this.zone(target.x + target.vx * 0.3, target.y + target.vy * 0.3, 74, 0.95, m.damage);
       return;
     }
-    if (m.type === 'skelett' || m.type === 'graf' || m.type === 'hexe') {
+    if (m.type === 'qualle') {
+      this.zone(m.x, m.y, 92, 0.35, m.damage);
+      return;
+    }
+    if (SHOOTERS[m.type]) {
       const angle = Math.atan2(target.y - m.y, target.x - m.x);
-      const count = m.boss ? 5 : 1;
+      const count = SHOOTERS[m.type];
       for (let i = 0; i < count; i++) {
         this.shoot(m, angle + (i - (count - 1) / 2) * 0.22, m.boss ? 260 : 290, m.damage, { foe: true });
       }
@@ -1704,7 +1923,7 @@ export class CryptGame extends Roster {
       this.events.push(['kill', m.id, Math.round(m.x), Math.round(m.y), m.type]);
       this.explode(m.x, m.y, 95, m.damage);
     } else if (distance < (m.range + target.radius) * 1.25) {
-      this.hurt(target, m.damage, m);
+      this.hurt(target, m.damage * (!m.boss && !this.isLit(m.x, m.y) ? 1.2 : 1), m);
     }
   }
 
@@ -1721,12 +1940,83 @@ export class CryptGame extends Roster {
     }
   }
 
+  /** Two times during a fight the boss gets angry: untouchable for a moment, it calls for help and fights harder afterwards. */
+  stepPhase(m) {
+    const phase = PHASES.filter((share) => m.hp < m.max * share).length;
+    if (phase <= m.phase) {
+      return;
+    }
+    m.phase = phase;
+    m.guard = 1.6;
+    m.windup = 0;
+    m.special = 2.4;
+    this.events.push(['phase', m.type, phase, Math.round(m.x), Math.round(m.y)]);
+    this.ring(m, 14, 170);
+    if (this.monsters.filter((o) => o.room === m.room && !o.prop).length < 12) {
+      this.populate(this.map.rooms[m.room], m.room, 0.3, true);
+    }
+    if (this.dark) {
+      // The count blows out the lights; whoever still has a torch can bring them back.
+      this.bowls.filter((o) => o.room === m.room).forEach((o) => {
+        o.lit = false;
+      });
+      this.events.push(['gust']);
+    }
+  }
+
+  /** The arena itself becomes dangerous in the later phases: it rains, or explosions cross the room. */
+  hazard(m) {
+    const room = this.map.rooms[m.room];
+    const [cx, cy] = this.middle(room);
+    const { tile } = this.map;
+    if (m.mode % 2) {
+      for (let i = 0; i < 1 + m.phase * 3; i++) {
+        const [x, y] = this.spotIn(room);
+        this.zone(x, y, 72, 1 + this.random() * 0.8, m.damage);
+      }
+      return;
+    }
+    const turn = this.random() * Math.PI;
+    const reach = (room.w * tile) / 2 - 40;
+    for (let along = -reach; along <= reach; along += 120) {
+      const x = cx + Math.cos(turn) * along;
+      const y = cy + Math.sin(turn) * along;
+      if (!this.opaque(x, y)) {
+        this.zone(x, y, 66, 0.9 + (along + reach) / 1500, m.damage);
+      }
+    }
+  }
+
+  /** The helpers vanish together with their boss, and everybody gets a reward. */
+  endArena(boss) {
+    for (const m of this.monsters) {
+      if (m !== boss && m.room === boss.room && !m.prop && m.hp > 0) {
+        m.hp = 0;
+        m.dead = true;
+        this.events.push(['kill', m.id, Math.round(m.x), Math.round(m.y), m.type]);
+      }
+    }
+    this.zones = this.zones.filter((zone) => zone.friendly);
+    this.events.push(['won', boss.type]);
+    this.giveCards(true);
+  }
+
+  /** Calls helpers up to a limit, so that slow groups are not flooded. */
+  callHelp(m, type, limit, distance = 60) {
+    for (let i = this.monsters.filter((o) => o.type === type && o.hp > 0).length; i < limit; i++) {
+      Object.assign(this.spawn(type, m.x + Math.cos(i * 1.6) * distance, m.y + Math.sin(i * 1.6) * distance, m.room), { awake: true, xp: 0.5 });
+    }
+  }
+
   stepBoss(m, target, dt) {
     m.special -= dt;
     if (m.special > 0) {
       return;
     }
-    const angry = m.hp < m.max * 0.5;
+    const angry = m.phase > 0;
+    if (m.mode % 3 < m.phase && this.map.rooms[m.room].kind === 'exit') {
+      this.hazard(m);
+    }
     m.special = angry ? 3.4 : 4.8;
     m.mode++;
     if (m.type === 'koenig') {
@@ -1752,9 +2042,7 @@ export class CryptGame extends Roster {
       }
     } else if (m.type === 'pilzmutter') {
       if (m.mode % 2) {
-        for (let i = this.monsters.filter((o) => o.type === 'pilz').length; i < (angry ? 6 : 4); i++) {
-          Object.assign(this.spawn('pilz', m.x + Math.cos(i * 1.6) * 60, m.y + Math.sin(i * 1.6) * 60, m.room), { awake: true, xp: 0.5 });
-        }
+        this.callHelp(m, 'pilz', angry ? 6 : 4);
       } else {
         for (let i = 0; i < (angry ? 9 : 6); i++) {
           const angle = (i / (angry ? 9 : 6)) * Math.PI * 2 + m.mode;
@@ -1773,6 +2061,37 @@ export class CryptGame extends Roster {
       }
       if (angry) {
         Object.assign(m, { dx: ((target.x - m.x) / length) * 0.7, dy: ((target.y - m.y) / length) * 0.7, dash: 0.4 });
+      }
+    } else if (m.type === 'eiche') {
+      if (m.mode % 3 === 0) {
+        this.callHelp(m, 'stumpf', angry ? 3 : 2, 90);
+      } else {
+        // Roots run from the trunk towards every hero.
+        for (const p of this.players.values()) {
+          const length = Math.hypot(p.x - m.x, p.y - m.y) || 1;
+          for (let i = 1; p.hp > 0 && i <= Math.min(7, Math.ceil(length / 80) + 1); i++) {
+            this.zone(m.x + ((p.x - m.x) / length) * i * 80, m.y + ((p.y - m.y) / length) * i * 80, 52, 0.4 + i * 0.13, m.damage);
+          }
+        }
+      }
+    } else if (m.type === 'krake') {
+      if (m.mode % 2) {
+        // Tentacles strike all around, with a safe ring between them.
+        const radius = m.mode % 4 === 1 ? 105 : 215;
+        for (let i = 0; i < radius / 15; i++) {
+          const angle = (i / Math.floor(radius / 15)) * Math.PI * 2;
+          this.zone(m.x + Math.cos(angle) * radius, m.y + Math.sin(angle) * radius, 60, 0.95, m.damage * 1.1);
+        }
+      } else {
+        this.events.push(['ink', 4]);
+        this.ring(m, angry ? 14 : 9, 180);
+      }
+    } else if (m.type === 'hirn') {
+      if (m.mode % 3 === 0) {
+        this.callHelp(m, 'drohne', angry ? 4 : 2, 80);
+      } else {
+        this.ring(m, angry ? 16 : 11, 150);
+        this.ring(m, angry ? 16 : 11, 230);
       }
     } else {
       this.ring(m, angry ? 18 : 12, 215);
@@ -1877,6 +2196,8 @@ export class CryptGame extends Roster {
         for (const p of this.players.values()) {
           this.heal(p, p.max * 0.5);
         }
+      } else if (o.kind === 'fackel') {
+        finder.torch = 1;
       } else if (o.kind === 'bell') {
         this.waves.push({ room: o.room, left: 3, total: 3, pause: 0.5 });
       } else {

@@ -3,7 +3,7 @@
  * The server sends this function as source text, so it must not use anything from this module's scope.
  *
  * @param {{room: string, net: any, names: string[], champion: string, onMessage?: (message: any) => void, onInfo?: (info: any) => void,
- *   onJoin?: () => void, beforeJoin?: () => void, onLost?: () => void}} options - Room name, netcode, texts and callbacks.
+ *   music?: boolean, onJoin?: () => void, beforeJoin?: () => void, onLost?: () => void}} options - Room name, netcode, texts and callbacks. With `music` the sound button gets a step for effects only.
  * @returns {any} Helpers and live state used by the individual games.
  */
 export function createKit(options) {
@@ -173,6 +173,11 @@ export function createKit(options) {
       $('status').textContent = '';
       kit.banner('', '');
       $('lobby').textContent = `Lobby von ${message.lobby}, Schwierigkeit: ${message.level}`;
+      if (message.name) {
+        // This saved game belongs to a fixed group, so the name is fixed as well.
+        $('name').value = message.name;
+      }
+      $('name').readOnly = Boolean(message.name);
       if (wantsToPlay) {
         requestJoin();
       }
@@ -323,7 +328,7 @@ export function createKit(options) {
 
   /* ---------- Sound ---------- */
 
-  const audio = { ctx: null, on: store.get('localStorage', 'rs-sound') !== 'off', master: null, noise: null };
+  const audio = { ctx: null, on: store.get('localStorage', 'rs-sound') !== 'off', music: store.get('localStorage', 'rs-music') !== 'off', master: null, noise: null };
   kit.audio = audio;
 
   kit.startAudio = () => {
@@ -398,7 +403,7 @@ export function createKit(options) {
   $('name').value = store.get('localStorage', 'rs-name') || pick(options.names);
   fetch('/account').then((response) => response.json()).then(({ name }) => {
     const before = store.get('localStorage', 'rs-account');
-    if (name && (!store.get('localStorage', 'rs-name') || (before && before !== name))) {
+    if (name && !$('name').readOnly && (!store.get('localStorage', 'rs-name') || (before && before !== name))) {
       // Somebody else has signed in on this device and should not play under the old name.
       $('name').value = name;
     }
@@ -406,7 +411,9 @@ export function createKit(options) {
   }).catch(() => {});
   $('joinForm').addEventListener('submit', (event) => {
     event.preventDefault();
-    store.set('localStorage', 'rs-name', $('name').value);
+    if (!$('name').readOnly) {
+      store.set('localStorage', 'rs-name', $('name').value);
+    }
     wantsToPlay = true;
     kit.startAudio();
     options.beforeJoin?.();
@@ -417,17 +424,27 @@ export function createKit(options) {
     $('botButton').blur();
   });
   const showSound = () => {
-    $('soundButton').textContent = audio.on ? '🔊' : '🔇';
-    $('soundButton').ariaLabel = $('soundButton').title = audio.on ? 'Ton ist an' : 'Ton ist aus';
+    const quiet = options.music && !audio.music;
+    $('soundButton').textContent = !audio.on ? '🔇' : quiet ? '🔉' : '🔊';
+    $('soundButton').ariaLabel = $('soundButton').title = !audio.on ? 'Ton ist aus' : quiet ? 'Nur Effekte, Musik ist aus' : options.music ? 'Musik und Effekte sind an' : 'Ton ist an';
   };
   showSound();
   $('soundButton').addEventListener('click', () => {
-    audio.on = !audio.on;
+    if (options.music && audio.on && audio.music) {
+      audio.music = false;
+    } else {
+      audio.on = !audio.on;
+      audio.music ||= Boolean(options.music) && audio.on;
+    }
     store.set('localStorage', 'rs-sound', audio.on ? 'on' : 'off');
+    store.set('localStorage', 'rs-music', audio.music ? 'on' : 'off');
     if (audio.master) {
       audio.master.gain.value = audio.on ? 0.7 : 0;
     }
     showSound();
+    if (options.music) {
+      kit.feed($('soundButton').title);
+    }
     $('soundButton').blur();
   });
   addEventListener('contextmenu', (event) => event.preventDefault());
