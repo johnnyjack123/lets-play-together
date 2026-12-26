@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { listenTo } from '../src/deck-ears.js';
+import { gearTools } from '../src/deck-gear.js';
 import { DeckGame } from '../src/deck-game.js';
 import { BAR, SECTION, SECTIONS, SONGS } from '../src/deck-songs.js';
 
@@ -215,4 +216,57 @@ test('deck: tempo, beat and key of a file are recognized', () => {
     const off = (((heard.beat - first) % beat) + beat) % beat;
     assert.ok(Math.min(off, beat - off) < 0.02, `beat is off by ${off}`);
   }
+});
+
+test('deck: knobs of an Arduino in the format of deej', () => {
+  const gear = gearTools();
+  assert.deepEqual(gear.parseLine('0|240|1023'), [0, 240, 1023]);
+  assert.deepEqual(gear.parseLine('5000'), [1023]);
+  for (const bad of ['', '|', '1||2', '1|2|', 'Slider #1: 3 mV', '-4|3', '12345', '1|2'.repeat(40)]) {
+    assert.equal(gear.parseLine(bad), null, bad);
+  }
+  const read = gear.lineReader();
+  assert.deepEqual(read('23|40'), []);
+  assert.deepEqual(read('0\r\n1|2|3\r\n4|'), ['1|2|3']);
+  assert.deepEqual(read('5|6\r'), []);
+  assert.deepEqual(read('\n7|8|9\n'), ['4|5|6', '7|8|9']);
+
+  const knob = gear.knob();
+  assert.equal(knob(500), null, 'plugging in changes nothing');
+  for (const noise of [501, 498, 503, 497, 505]) {
+    assert.equal(knob(noise), null);
+  }
+  assert.ok(Math.abs(knob(700) - 0.688) < 0.01);
+  assert.equal(knob(1015), 1);
+  assert.equal(knob(4), 0);
+  assert.deepEqual([0, 0.52, 1].map((value) => Math.round(gear.centered(value) * 1000) / 1000), [-1, 0, 1]);
+});
+
+test('deck: Stream Deck pictures, keys and settings', () => {
+  const gear = gearTools();
+  const picture = Uint8Array.from({ length: 2500 }, (_, i) => i % 251);
+  const packets = gear.imagePackets(7, picture);
+  assert.deepEqual(packets.map((packet) => [packet.length, ...packet.subarray(0, 7)]), [
+    [1023, 7, 7, 0, 0xf8, 3, 0, 0], [1023, 7, 7, 0, 0xf8, 3, 1, 0], [1023, 7, 7, 1, 0xd4, 1, 2, 0],
+  ]);
+  assert.deepEqual(Buffer.concat(packets.map((packet) => packet.subarray(7))).subarray(0, 2500), Buffer.from(picture));
+
+  const report = new Uint8Array(511);
+  report.set([0, 15, 0]);
+  report[3 + 4] = 1;
+  assert.deepEqual(gear.readKeys(report).flatMap((on, i) => (on ? [i] : [])), [4]);
+  assert.equal(gear.readKeys(new Uint8Array(4)), null);
+
+  const known = [...gear.PAGES.flat(), 'none'];
+  assert.ok(gear.PAGES.every((page) => page.length === 15 && page.includes('page')));
+  assert.equal(new Set(gear.PAGES.flat()).size, 29, 'nothing twice except the page key');
+  const plain = gear.readSettings('', known);
+  assert.deepEqual(plain.pots.slice(0, 4).map(({ role }) => role), ['scratch', 'filter', 'cross', 'none']);
+  for (const broken of ['{', 'null', '[]', '{"pots":3,"pages":[["nope",1]],"port":"x"}', '{"pots":[{"role":"constructor"}]}']) {
+    assert.deepEqual(gear.readSettings(broken, known), plain);
+  }
+  const own = structuredClone(plain);
+  own.pots[0] = { role: 'cross', flip: true };
+  own.pages[0][0] = 'none';
+  assert.deepEqual(gear.readSettings(JSON.stringify(own), known), own);
 });

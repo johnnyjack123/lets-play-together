@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BandGame } from '../src/band-game.js';
+import { bandGrips } from '../src/band-grips.js';
+import { bandTools } from '../src/band-tools.js';
 
 test('band: shared song, hostile input, wishes, drop and save', () => {
   let clock = 0;
@@ -202,4 +204,45 @@ test('band: more than half of the band starts the drop, and solo silences the ot
   assert.equal(game.notes('beat'), 0);
   [a, b, c].forEach((p) => game.removePlayer(p.id));
   assert.ok(game.notes('beat') > 0, 'nobody comes back to a silent song');
+});
+
+test('band: grips contain the notes of their chord and can be played', () => {
+  const tools = bandTools();
+  const { INSTRUMENTS, gripOf, barreOf, gripText, gripPicture } = bandGrips(tools);
+  for (const [name, [, , strings, pitches]] of Object.entries(INSTRUMENTS)) {
+    for (let root = 0; root < 12; root++) {
+      tools.QUALITIES.forEach(([kind, , intervals], q) => {
+        const grip = gripOf(name, root, q);
+        const label = `${name} ${tools.KEYS[root]} ${kind} ${gripText(grip)}`;
+        const notes = new Set(grip.flatMap((fret, i) => (fret < 0 ? [] : [(pitches[i] + fret - root + 24) % 12])));
+        assert.ok([...notes].every((note) => intervals.includes(note)), label);
+        // The usual C7 on the guitar has no fifth; every other note has to be there.
+        assert.ok(intervals.every((note) => notes.has(note) || (name === 'guitar' && q === 2 && note === 7)), label);
+        assert.equal(grip.length, strings.length, label);
+        const pressed = grip.filter((fret) => fret > 0);
+        assert.ok(Math.max(...pressed) <= 9 && Math.max(...pressed) - Math.min(...pressed) <= 3, label);
+        const barre = barreOf(grip);
+        assert.ok(pressed.length - (barre ? pressed.filter((fret) => fret === barre.fret).length - 1 : 0) <= 4, `${label} needs too many fingers`);
+        if (name === 'guitar') {
+          const lowest = grip.findIndex((fret) => fret >= 0);
+          assert.equal((pitches[lowest] + grip[lowest]) % 12, root, `${label} starts with its root`);
+        }
+        const picture = gripPicture(name, grip);
+        assert.ok(!/NaN|undefined|Infinity/.test(picture), label);
+        assert.equal(picture.match(/class="dot" cx/g)?.length ?? 0, pressed.length, label);
+      });
+    }
+  }
+  const text = (name, chord, q) => gripText(gripOf(name, tools.KEYS.indexOf(chord), q));
+  const usual = {
+    ukulele: ['C0 0003', 'D0 2220', 'F0 2010', 'G0 0232', 'A0 2100', 'Bb0 3211', 'B0 4322', 'A1 2000', 'D1 2210', 'E1 0432', 'G1 0231', 'C2 0001', 'G2 0212', 'A2 0100', 'C3 0002', 'D4 2213'],
+    baritone: ['G0 0003', 'C0 2010', 'D0 0232', 'A0 2220', 'E1 2000', 'A1 2210', 'D2 0212'],
+    guitar: ['C0 x32010', 'D0 xx0232', 'E0 022100', 'F0 133211', 'G0 320003', 'A0 x02220', 'B0 x24442', 'A1 x02210', 'D1 xx0231', 'E1 022000', 'B1 x24432', 'G2 320001', 'B2 x21202', 'A4 x02010'],
+  };
+  for (const [name, list] of Object.entries(usual)) {
+    for (const entry of list) {
+      const [, chord, q, frets] = entry.match(/^(.+)(\d) (.+)$/);
+      assert.equal(text(name, chord, Number(q)), frets, `${name} ${entry}`);
+    }
+  }
 });

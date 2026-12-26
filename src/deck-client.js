@@ -8,7 +8,7 @@
  * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number}} listenTo - Finds tempo and key of a file.
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs.
  */
-export function runDeck(createKit, createStats, createMixer, listenTo, recipes) {
+export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear) {
   const TAU = Math.PI * 2;
   const { SONGS, SECTIONS, BAR, SECTION } = recipes;
   const TOTAL = SECTION * SECTIONS.length;
@@ -313,6 +313,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes) 
     KeyP: [() => deckAct(1, 'play')], KeyO: [() => nextRecord(1)], KeyI: [() => deckAct(1, 'jump')], KeyU: [() => roll(1, true), () => roll(1, false)],
     KeyZ: [() => holdScratch(true), () => holdScratch(false)], KeyX: [() => pad(0)], KeyB: [() => throwEcho(true), () => throwEcho(false)], KeyN: [() => pad(1)],
     KeyM: [() => kit.send({ t: 'rec' })], Comma: [() => pad(2)], Period: [() => pad(3)], Slash: [() => kit.send({ t: 'wipe' })],
+    BracketRight: [() => kit.send({ t: 'tempo', v: 1 })], Backslash: [() => kit.send({ t: 'tempo', v: -1 })],
     Space: [() => rise(true), () => rise(false)],
     Digit1: [() => toggleStem(0, 1)], Digit2: [() => toggleStem(0, 2)], Digit3: [() => toggleStem(0, 4)], Digit4: [() => toggleStem(0, 8)],
     Digit5: [() => chooseVoice(voice - 1)], Digit6: [() => chooseVoice(voice + 1)],
@@ -547,6 +548,50 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes) 
     return button;
   });
   pressed(tabs[0], true);
+
+  /* ---------- Arduino and Stream Deck ---------- */
+
+  {
+    const mine = () => kit.info.players.find((p) => p.id === kit.myId)?.rec;
+    const actions = {
+      drop: { icon: '💥', label: 'DROP', name: 'DROP (halten, loslassen)', color: '#ff3d8b', start: () => rise(true), stop: () => rise(false), on: () => Boolean(kit.info.rise || kit.info.drop), text: () => (kit.info.rise ? 'LOSLASSEN' : 'DROP') },
+      scratch: { icon: '💿', label: 'Scratch', color: '#ffffff', start: () => holdScratch(true), stop: () => holdScratch(false) },
+      horn: { icon: '📯', label: 'Horn', color: '#ffcf3a', start: () => pad(0) },
+      echo: { icon: '🗻', label: 'Echo', color: '#8fd3ff', start: () => throwEcho(true), stop: () => throwEcho(false), on: () => desk.echo || Boolean(state?.m[5]) },
+      brake: { icon: '🛑', label: 'Bremse', color: '#ff5454', start: () => pad(1) },
+      hey: { icon: '📣', label: 'Hey!', color: '#ffb35a', start: () => pad(2) },
+      laser: { icon: '🔫', label: 'Laser', color: '#8df0b0', start: () => pad(3) },
+      rec: { icon: '⏺', label: 'Aufnahme', color: '#ff5454', start: () => kit.send({ t: 'rec' }), on: () => Boolean(mine()) },
+      wipe: { icon: '🗑', label: 'Löschen', name: 'Eigene Aufnahme löschen', color: '#b79bff', start: () => kit.send({ t: 'wipe' }), on: () => false },
+      voice: { icon: '🎹', label: 'Instrument', name: 'Nächstes Instrument', color: '#ff7ad9', start: () => chooseVoice(voice + 1), text: () => VOICES[voice].split(' ')[1] },
+      slower: { icon: '🐢', label: 'Tempo −', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: -1 }) },
+      faster: { icon: '🐇', label: 'Tempo +', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: 1 }) },
+    };
+    for (const d of [0, 1]) {
+      const letter = 'AB'[d];
+      const color = DECK_COLORS[d];
+      const deck = () => kit.info.decks?.[d];
+      Object.assign(actions, {
+        [`play${d}`]: { icon: '⏯', label: `${letter} Start`, color, start: () => deckAct(d, 'play'), on: () => Boolean((deck()?.next ?? deck())?.on), text: () => `${letter} ${(deck()?.next ?? deck())?.on ? 'läuft' : 'Start'}` },
+        [`next${d}`]: { icon: '💽', label: `${letter} Platte`, name: `${letter} nächste Platte`, color, start: () => nextRecord(d) },
+        [`jump${d}`]: { icon: '⏭', label: `${letter} Sprung`, color, start: () => deckAct(d, 'jump') },
+        [`roll${d}`]: { icon: '🔁', label: `${letter} Loop`, color, start: () => roll(d, true), stop: () => roll(d, false), on: () => Boolean(deck()?.roll) },
+      });
+      STEMS.forEach(([bit, label], i) => {
+        actions[`stem${d}-${bit}`] = { icon: ['🥁', '🎸', '🎼', '🎺'][i], label: `${letter} ${label}`, color, start: () => toggleStem(d, bit), on: () => (desk.stems[d] & bit) !== 0 };
+      });
+    }
+    createGear(kit, gear, {
+      actions,
+      ready: () => Boolean(kit.myId && kit.info.decks),
+      lead: () => kit.info.lead ?? 0,
+      turn,
+      scratch(d, move) {
+        spin[d] += move * 7;
+        scratch(d, Math.max(-1, Math.min(1, move * 6)));
+      },
+    });
+  }
 
   /* ---------- Records and own files ---------- */
 

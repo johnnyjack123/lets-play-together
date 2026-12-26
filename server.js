@@ -17,10 +17,12 @@ import { runBand } from './src/band-client.js';
 import { BandGame } from './src/band-game.js';
 import { changesPage } from './src/band-changes.js';
 import { bandPage } from './src/band-page.js';
+import { bandGrips } from './src/band-grips.js';
 import { createBand } from './src/band-sound.js';
 import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
 import { listenTo } from './src/deck-ears.js';
+import { createGear, gearTools } from './src/deck-gear.js';
 import { DeckGame } from './src/deck-game.js';
 import { deckPage } from './src/deck-page.js';
 import { BAR, SECTION, SECTIONS, SONGS } from './src/deck-songs.js';
@@ -86,10 +88,10 @@ const routes = {
   '/rennen': [html, racePage],
   '/rennen.js': [javascript, `${shared}${motion}const buildTrack = ${buildTrack};\n(${runRace})(createKit, createNetcode, motion, buildTrack);\n`],
   '/kapelle': [html, bandPage],
-  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})());\n`],
+  '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips});\n`],
   '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
-  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION })});\n`],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION })}, ${createGear}, (${gearTools})());\n`],
   '/hoeher': [html, skyPage],
   '/hoeher.js': [javascript, `${shared}${stats}(${runSky})(createKit, createStats, ${JSON.stringify({ UPGRADES, PERKS, ROUTES })});\n`],
   '/keller': [html, cryptPage],
