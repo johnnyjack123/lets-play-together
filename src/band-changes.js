@@ -4,6 +4,12 @@ import { styles } from './styles.js';
 /** Versions of the music game, newest first: number, date, title and changes by topic. New versions go on top. */
 export const CHANGES = [
   {
+    version: '2.6.0', date: '26. Dezember 2026', title: 'Im Takt bleiben',
+    topics: {
+      'Akkorde und Song': ['Der Akkord, der gerade spielt, leuchtet heller und füllt sich von links nach rechts. Unten zählt eine Leiste die Schläge mit und zeigt den nächsten Akkord.'],
+    },
+  },
+  {
     version: '2.5.0', date: '26. Dezember 2026', title: 'Griffe für echte Saiten',
     topics: {
       'Akkorde und Song': [

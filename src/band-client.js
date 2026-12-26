@@ -1029,6 +1029,27 @@ export function runBand(createKit, createBand, tools, bandGrips) {
     }
   });
 
+  const beatBar = make('div', $('chords'));
+  beatBar.id = 'beatBar';
+  beatBar.append(kit.element('b', ''), kit.element('div', ''), kit.element('span', ''));
+  beatBar.children[1].append(kit.element('i', ''), ...Array.from({ length: 8 }, (_, i) => kit.element('span', String((i % 4) + 1))));
+
+  /** Shows how far the playing chord is, on its button and in the bar below, and which one comes next. */
+  function drawBeat(now, heard) {
+    const { bars, prog } = heard.part;
+    const into = (heard.bar % bars) * STEPS + (((now % STEPS) + STEPS) % STEPS);
+    const length = bars * STEPS;
+    const next = tools.locate(Math.floor(now - into + length + 0.5), kit.info);
+    const [current, track, coming] = beatBar.children;
+    $('chords').style.setProperty('--p', (into / length).toFixed(3));
+    text(current, tools.chordName(prog[Math.floor(heard.bar / bars)], kit.info.key));
+    text(coming, `→ ${tools.chordName(next.part.prog[Math.floor(next.bar / next.part.bars)], kit.info.key)}`);
+    [...track.children].slice(1).forEach((node, i) => {
+      node.hidden = i >= bars * 4;
+      node.classList.toggle('on', i === Math.floor(into / 4));
+    });
+  }
+
   let marked = '';
   /** Draws what moves with the music: grid, small views, playing part and playing chord. */
   function drawDesk(now) {
@@ -1052,6 +1073,9 @@ export function runBand(createKit, createBand, tools, bandGrips) {
         [...row.children].forEach((node, i) => node.classList.toggle('now', i === chord));
       }
       [...$('order').children].forEach((node, i) => node.classList.toggle('now', i === heard.entry));
+    }
+    if (page === 'chords') {
+      drawBeat(now, heard);
     }
     if (!$('mix').hidden) {
       Object.keys(TRACKS).forEach((name) => drawMini(name, placeOf(name)));

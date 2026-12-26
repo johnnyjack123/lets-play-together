@@ -81,11 +81,16 @@ h1 { font-size: clamp(34px, 9.4vw, 96px); }
 #pads small { font-size: 13px; margin-top: 3px; }
 #pads button:active { transform: scale(.95); }
 
-#slots, .grips { --n: 5; } #slots button { min-height: 54px; font-size: 18px; font-weight: 800; } #slots .now { box-shadow: inset 0 -5px 0 #fff; }
+#slots, .grips { --n: 5; } #slots button { min-height: 54px; font-size: 18px; font-weight: 800; } #slots button, .grips figure { position: relative; overflow: hidden; }
+#desk #slots .now { background: #5d4fc0; } #desk #slots .now[aria-pressed=true] { background: #b4fff2; }
+#slots .now::after, .grips .now::after { content: ''; position: absolute; left: 0; bottom: 0; width: 100%; height: 6px; background: #ff3d8b; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; }
 #gripBar { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); } #desk #gripBar button { font-size: 13px; } .tiles[hidden], #desk h2[hidden], .grips figure[hidden] { display: none; }
-.grips figure { margin: 0; padding: 5px 2px 6px; border-radius: 12px; background: #17123a; text-align: center; min-width: 0; } .grips .now { box-shadow: inset 0 0 0 2px #fff; }
+.grips figure { margin: 0; padding: 5px 2px 6px; border-radius: 12px; background: #17123a; text-align: center; min-width: 0; } .grips .now { background: #3a3080; }
 .grips b { font-size: 14px; } .grips small { display: block; font: 700 12px/1 Consolas, monospace; letter-spacing: 1px; color: #c3bde6; }
 .grips svg { display: block; width: 100%; height: 104px; margin: 2px auto; color: #a79fd6; } .grips text { font: 700 9px Bahnschrift, sans-serif; fill: #fff; text-anchor: middle; } .grips .dot { fill: #ffd84a; } .grips .open { fill: none; stroke: #fff; }
+#beatBar { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: 72px minmax(0, 1fr) 90px; align-items: center; background: #0c0a1f; padding: 5px 10px 1px 0; } #beatBar > b { font-size: 17px; } #beatBar > span { text-align: right; font-size: 15px; white-space: nowrap; }
+#beatBar div { position: relative; overflow: hidden; display: flex; height: 26px; border-radius: 9px; background: #2a2160; } #beatBar i { position: absolute; inset: 0; background: #ff3d8b; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; }
+#beatBar div span { position: relative; flex: 1; display: grid; place-items: center; font-size: 13px; font-weight: 700; opacity: .55; } #beatBar div span[hidden] { display: none; } #beatBar div span + span { border-left: 2px solid #0c0a1f; } #beatBar .on { opacity: 1 !important; font-size: 17px !important; }
 #scale button { min-height: 50px; font-size: 16px; font-weight: 700; } #scale .fits { box-shadow: inset 0 0 0 2px #ffd84a; }
 #keyList button { min-height: 38px; } #order { min-height: 42px; } #order p { font-size: 14px; color: #c3bde6; grid-column: 1 / -1; align-self: center; }
 #order .now { box-shadow: inset 0 -5px 0 #ff3d8b; }
