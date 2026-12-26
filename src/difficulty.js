@@ -11,6 +11,7 @@ export const DIFFICULTY_TEXTS = {
   rennen: 'Wie schnell die Bots fahren. Ohne Bots ändert sich nichts.',
   tiefer: 'Schwerer heißt: härtere Erde und weniger Zeit für Bosse, dafür mehr Gold.',
   kapelle: 'Schwerer heißt: weniger Zeit für Wünsche und mehr Fans, die gehen, dafür bringen Wünsche mehr.',
+  platten: 'Schwerer heißt: Die Stimmung kippt schneller und Wünsche haben weniger Zeit, dafür kommen mehr Gäste.',
   hoeher: 'Schwerer heißt: mehr Gegner und Lecks, und Treffer tun dem Schiff mehr weh.',
   keller: 'Schwerer heißt: Gegner halten mehr aus und schlagen fester zu, dafür gibt es mehr Gold.',
 };

@@ -116,7 +116,7 @@ test('wall: without a valid session there is nothing but the login', { timeout: 
     '', 'spieleabend.session_token=abc', `spieleabend.session_token=${'a'.repeat(32)}.${'b'.repeat(43)}=`,
     cookie.replace(/.(?=\.)/, (letter) => (letter === 'x' ? 'y' : 'x')), cookie.replace(/\.[^;]*/, ''), cookie.replace(/=.*/, '=null'),
   ];
-  const games = ['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'hoeher', 'keller'];
+  const games = ['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'platten', 'hoeher', 'keller'];
   const paths = [
     '/', '/lobby', '/lobby.js', '/social.js', '/freunde', '/verwaltung', '/social', '/admin', '/status', '/stream', `/stream/keller~${code}`, '/gibt-es-nicht', '/KELLER', '/keller/',
     '/./keller.js', '/konto/../keller.js', '/%6beller.js', '/health/../keller.js', '/account/../keller.js', '/konto/', '/account/x', 'http://localhost/keller.js', '/server.js', '/save/accounts.db',
@@ -383,7 +383,7 @@ test('lobbies: groups never mix, and the chat stays inside', { timeout: 60000 },
       }
     };
   });
-  await Promise.all(['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'hoeher', 'keller'].map(async (game) => {
+  await Promise.all(['rausschmiss', 'snake', 'rennen', 'tiefer', 'kapelle', 'platten', 'hoeher', 'keller'].map(async (game) => {
     const people = await Promise.all([listen(`${game}~${first}`, anna, 'Anna'), listen(`${game}~${first}`, ben, 'Ben'), listen(`${game}~${second}`, cleo, 'Cleo'), listen(`${game}~${second}`, dora, 'Dora')]);
     await wait(400);
     const names = people.map((person) => person.names.filter((name) => ['Anna', 'Ben', 'Cleo', 'Dora'].includes(name)).sort().join());
@@ -450,6 +450,41 @@ test('lobbies: groups never mix, and the chat stays inside', { timeout: 60000 },
   assert.deepEqual((await view(second, ben)).chat.map(({ text }) => text), ['Willkommen']);
   assert.deepEqual((await view(second, dora)).chat.map(({ text }) => text), ['geheim', 'Willkommen']);
   assert.match((await w.api('social/home', {}, ben)).link, new RegExp(second), 'back to the friends');
+});
+
+test('songs: files of the DJ game stay with the people in the room', { timeout: 60000 }, async (t) => {
+  const w = await launch(t, 3500 + Math.floor(Math.random() * 40));
+  const [anna, ben, cleo] = [await w.sign('signup', 'Anna'), await w.sign('signup', 'Ben'), await w.sign('signup', 'Cleo')];
+  await w.befriend(anna, ben, 'Ben');
+  const room = `platten~${await w.lobbyOf(anna, 'platten')}`;
+  const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
+  const upload = (cookie, { path = room, body = data, origin = w.base } = {}) => fetch(`${w.base}/song/${path}`, { method: 'POST', headers: { cookie, origin }, body });
+  const load = (cookie, id, path = room) => fetch(`${w.base}/song/${path}/${id}`, { headers: { cookie }, redirect: 'manual' });
+
+  assert.equal((await upload(anna)).status, 403, 'nobody is playing yet');
+  const [first, second] = [await w.play(room, anna, 'Anna'), await w.play(room, ben, 'Ben')];
+  assert.equal((await upload('')).status, 401);
+  assert.equal((await upload(cleo)).status, 403);
+  assert.equal((await upload(anna, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await upload(anna, { body: '' })).status, 413);
+  for (const path of ['__proto__', 'constructor', 'keller~x', 'platten~XXXX', '']) {
+    assert.equal((await upload(anna, { path })).status, 403, path);
+  }
+  const answer = await upload(anna);
+  assert.equal(answer.status, 200);
+  const { id } = await answer.json();
+  const copy = await load(ben, id);
+  assert.equal(copy.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(copy.headers.get('content-disposition'), 'attachment');
+  assert.deepEqual(Buffer.from(await copy.arrayBuffer()), data);
+  assert.equal((await load(ben, 'x')).status, 404);
+  assert.equal((await load(cleo, id)).status, 403);
+  assert.equal((await load('', id)).status, 401);
+  second.socket.close();
+  await second.closed;
+  await wait(200);
+  assert.equal((await load(ben, id)).status, 403, 'leaving ends the access');
+  first.socket.close();
 });
 
 test('crypt: an unfinished run continues after a restart with the same cards', () => {
