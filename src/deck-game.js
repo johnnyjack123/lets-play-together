@@ -74,6 +74,8 @@ export class DeckGame extends Roster {
     /** Crossfader from -1 (deck A) to 1 (deck B). @type {number} */
     this.cross = -1;
     this.lead = 0;
+    /** Bars per chord, 1 or 2. @type {number} */
+    this.pace = saved?.pace === 2 ? 2 : 1;
     this.rise = null;
     this.drop = null;
     this.lastDrop = -1e9;
@@ -106,7 +108,7 @@ export class DeckGame extends Roster {
   addPlayer(name, { token = '' } = {}) {
     const p = this.createPlayer(name, { token });
     if (p) {
-      Object.assign(p, { budget: 20, tones: 0, playedAt: -1e9, echo: false, held: new Map(), rec: null, act: '', actAt: -1e9 });
+      Object.assign(p, { budget: 20, tones: 0, playedAt: -1e9, echo: 0, saw: 0, held: new Map(), rec: null, act: '', actAt: -1e9 });
       p.tally = this.tally.enter(token || `gast:${p.name}`, p.name);
     }
     return p;
@@ -338,13 +340,21 @@ export class DeckGame extends Roster {
     } else if (t === 'rise') {
       this.receiveRise(p, on === true);
     } else if (t === 'echo') {
-      p.echo = on === true;
+      // A button sends `on`, a knob sends how much.
+      p.echo = value === null ? Number(on === true) : Math.max(0, value);
       this.did(p, '🗻');
+    } else if (t === 'saw' && value !== null) {
+      p.saw = Math.max(0, value);
+      this.did(p, '🪚');
     } else if (t === 'tempo' && (message.v === 1 || message.v === -1)) {
       this.setTempo(this.bpm + message.v);
     } else if (t === 'tempo' && Number.isFinite(message.bpm)) {
       this.setTempo(message.bpm);
       this.did(p, '⏱️');
+    } else if (t === 'pace' && (message.n === 1 || message.n === 2)) {
+      this.pace = message.n;
+      this.did(p, '🎼');
+      this.touch();
     } else if (t === 'rec') {
       p.rec = p.rec ? null : { from: this.nextBar(), to: this.nextBar() + LOOP };
       this.dirty = true;
@@ -609,7 +619,7 @@ export class DeckGame extends Roster {
   info() {
     const deck = ({ song, start, on, next, roll }) => ({ song, start, on, next, roll: roll && { at: roll.at } });
     return {
-      t: 'info', bots: false, bpm: this.bpm, origin: this.origin, decks: this.decks.map(deck), crate: this.crate, loop: this.loop, lead: this.lead,
+      t: 'info', bots: false, bpm: this.bpm, origin: this.origin, decks: this.decks.map(deck), crate: this.crate, loop: this.loop, lead: this.lead, pace: this.pace,
       rise: this.rise, drop: this.drop && { at: this.drop.at, power: this.drop.power },
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, rec: p.rec })),
     };
@@ -626,7 +636,7 @@ export class DeckGame extends Roster {
     const level = this.level();
     const { wish } = this;
     const message = {
-      t: 's', at: now, m: [round(this.cross), round(this.filters[0]), round(this.filters[1]), this.stems[0], this.stems[1], [...this.players.values()].some((p) => p.echo) ? 1 : 0],
+      t: 's', at: now, m: [round(this.cross), round(this.filters[0]), round(this.filters[1]), this.stems[0], this.stems[1], round(Math.max(0, ...[...this.players.values()].map((p) => p.echo))), round(Math.max(0, ...[...this.players.values()].map((p) => p.saw)))],
       hype: round(this.hype), guests: Math.floor(this.guests), level, from: LEVELS[level], to: LEVELS[level + 1] ?? null,
       wish: wish && [wish.text, wish.lesson ? 1 : round(wish.left / wish.time), wish.hold ? round(Math.min(1, wish.held)) : 0],
       act: [...this.players.values()].filter((p) => now - p.actAt < 600).map((p) => [p.id, p.act]),
@@ -642,6 +652,6 @@ export class DeckGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { guests: Math.floor(this.guests), loop: this.loop, tally: this.tally.save() };
+    return { guests: Math.floor(this.guests), loop: this.loop, pace: this.pace, tally: this.tally.save() };
   }
 }

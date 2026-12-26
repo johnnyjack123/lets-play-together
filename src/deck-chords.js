@@ -30,7 +30,7 @@ export function deckHarmony({ SONGS, BAR }) {
       if (deck.on) {
         const song = SONGS[deck.song];
         if (song) {
-          const bar = ((Math.floor(songStep(deck, step) / BAR) % 4) + 4) % 4;
+          const bar = ((Math.floor(songStep(deck, step) / BAR / (state.pace ?? 1)) % 4) + 4) % 4;
           return { root: song.root, chord: song.chords[bar], deck: d, bar };
         }
         const own = state.crate.find(({ id }) => id === deck.song);
@@ -58,15 +58,18 @@ export function deckHarmony({ SONGS, BAR }) {
  * @param {any} tools - Result of `bandTools`.
  * @param {any} grips - Result of `bandGrips`.
  * @param {any} follow - Result of `deckHarmony`.
- * @param {{SONGS: any[], BAR: number}} recipes - Built-in songs and steps per bar.
+ * @param {any} sheet - Result of `drumNotes`.
+ * @param {{SONGS: any[], SECTIONS: any[], SECTION: number, BAR: number}} recipes - Built-in songs and their structure.
+ * @param {() => number[]} stemsOf - Which parts of the two decks are switched on.
  * @returns {{draw: (now: number) => void, toggle: () => void, shown: () => boolean}} Controls of the display.
  */
-export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
+export function createChords(kit, tools, grips, follow, sheet, { SONGS, SECTIONS, SECTION, BAR }, stemsOf) {
   const { element, store } = kit;
   const { INSTRUMENTS, gripOf, gripText, gripPicture } = grips;
   const [state, ...saved] = (store.get('localStorage', 'rs-deck-chords') || 'off ukulele').split(' ');
   let open = state === 'on';
-  const wanted = new Set(saved.filter((name) => Object.hasOwn(INSTRUMENTS, name)));
+  const DRUMS = 'drums';
+  const wanted = new Set(saved.filter((name) => name === DRUMS || Object.hasOwn(INSTRUMENTS, name)));
   const mod = (value, size) => ((value % size) + size) % size;
   const text = (node, value) => {
     if (node.textContent !== value) {
@@ -84,6 +87,12 @@ export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
   box.id = 'chordBox';
   const head = add(box, 'div', '', 'chordHead');
   const title = add(head, 'b');
+  const pace = add(head, 'button');
+  pace.title = 'Wie lange jeder Akkord dauert, gilt für alle';
+  pace.addEventListener('click', () => {
+    kit.send({ t: 'pace', n: kit.info.pace === 2 ? 1 : 2 });
+    pace.blur();
+  });
   const close = add(head, 'button', '✕');
   close.ariaLabel = 'Akkorde ausblenden';
   const names = add(box, 'div', '', 'chordRow');
@@ -100,14 +109,21 @@ export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
     });
     return { name, row, cells };
   });
+  const drumBox = add(box, 'div', '', 'drumBox');
+  const drumPicture = add(drumBox, 'div');
+  const cursor = add(drumBox, 'i');
+  const drumText = add(drumBox, 'small');
+  /** Drums of a song as voices for the sheet music. */
+  const drumsOf = ({ drums }) => Object.fromEntries(Object.entries({ k: 'kick', s: 'snare', c: 'clap', h: 'hat', o: 'open', p: 'bell' })
+    .filter(([key]) => drums[key]).map(([key, voice]) => [voice, Array.from({ length: BAR }, (_, i) => ({ x: 1, o: 0.5 })[drums[key][i % drums[key].length]] ?? 0)]));
   const beat = add(box, 'div', '', 'chordBeat');
   const current = add(beat, 'b');
   const track = add(beat, 'div');
   const fill = add(track, 'i');
-  const beats = [1, 2, 3, 4].map((n) => add(track, 'span', String(n)));
+  const beats = [1, 2, 3, 4, 1, 2, 3, 4].map((n) => add(track, 'span', String(n)));
   const coming = add(beat, 'span');
   const chips = add(box, 'div', '', 'chordChips');
-  const buttons = Object.entries(INSTRUMENTS).map(([name, [icon, label]]) => {
+  const buttons = [...Object.entries(INSTRUMENTS), [DRUMS, ['🥁', 'Schlagzeug']]].map(([name, [icon, label]]) => {
     const node = add(chips, 'button', `${icon} ${label}`);
     node.addEventListener('click', () => {
       if (!wanted.delete(name)) {
@@ -134,7 +150,9 @@ export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
     rows.forEach(({ name, row }) => {
       row.hidden = !wanted.has(name);
     });
-    box.style.setProperty('--grip', `${[0, 92, 78, 62][wanted.size]}px`);
+    drumBox.hidden = !wanted.has(DRUMS);
+    box.classList.toggle('drums', wanted.has(DRUMS));
+    box.style.setProperty('--grip', `${[92, 92, 78, 62, 62][wanted.size]}px`);
     drawn = '';
     store.set('localStorage', 'rs-deck-chords', [open ? 'on' : 'off', ...wanted].join(' '));
   }
@@ -157,6 +175,8 @@ export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
     }
     const step = Math.floor(now);
     const { info } = kit;
+    const length = BAR * (info.pace ?? 1);
+    text(pace, info.pace === 2 ? 'je 2 Takte' : 'je 1 Takt');
     const here = follow.harmony(info, step);
     const deck = here.deck < 0 ? null : follow.planned(info.decks[here.deck], step);
     const song = deck && SONGS[deck.song];
@@ -178,18 +198,36 @@ export function createChords(kit, tools, grips, follow, { SONGS, BAR }) {
           text(cell.lastChild, gripText(grip));
         }
       }));
+      drumPicture.innerHTML = song ? sheet.picture(drumsOf(song)) : '';
     }
     const playing = here.bar < 0 ? 0 : here.bar;
-    const into = deck ? mod((song ? follow.songStep(deck, step) : step) + now - step, BAR) : 0;
+    const into = deck ? mod((song ? follow.songStep(deck, step) : step) + now - step, length) : 0;
     for (const nodes of [tiles, ...rows.map(({ cells }) => cells)]) {
       nodes.forEach((node, i) => node.classList.toggle('now', Boolean(deck) && i === playing));
     }
-    box.style.setProperty('--p', (into / BAR).toFixed(3));
-    beats.forEach((node, i) => node.classList.toggle('on', i === Math.floor(into / 4)));
+    box.style.setProperty('--p', (into / length).toFixed(3));
+    beats.forEach((node, i) => {
+      node.hidden = i >= length / 4;
+      node.classList.toggle('on', i === Math.floor(into / 4));
+    });
+    if (song) {
+      const section = SECTIONS[Math.floor(mod(follow.songStep(deck, step), SECTION * SECTIONS.length) / SECTION)];
+      const playing = Boolean(section.mask & 1 && stemsOf()[here.deck] & 1);
+      cursor.style.left = `${sheet.placeOf(into % BAR) * 100}%`;
+      cursor.hidden = !playing;
+      drumBox.classList.toggle('rests', !playing);
+      text(drumText, playing ? sheet.legend(drumsOf(song)) : 'Das Schlagzeug hat gerade Pause');
+    } else {
+      cursor.hidden = true;
+      text(drumText, 'Schlagzeugnoten gibt es nur für die eingebauten Songs');
+    }
     fill.hidden = !deck;
     const nameAt = ({ root, chord }) => tools.chordName(follow.chordOf(root, chord), 0);
     text(current, deck ? nameAt(here) : '–');
-    const after = follow.harmony(info, Math.floor(now - into + BAR + 0.5));
+    // A record that comes in earlier brings its chord with it.
+    const change = Math.floor(now - into + length + 0.5);
+    const planned = info.decks.flatMap(({ next }) => (next && next.at > step ? [next.at] : []));
+    const after = follow.harmony(info, Math.min(change, ...planned));
     text(coming, after.deck < 0 ? '' : `→ ${nameAt(after)}`);
   }
 

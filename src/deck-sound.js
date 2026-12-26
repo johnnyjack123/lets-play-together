@@ -558,6 +558,49 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
     ['reese', { volume: 1.5, cut: 700, q: 7, attack: 0.008, release: 0.08 }, -24],
   ];
 
+  /** Synthesizer that a knob fades in: it plays the chord of the running record and opens up the further it is turned. */
+  const sawLevel = gain(0, livePump);
+  const sawFilter = filter('lowpass', 200, sawLevel, 6);
+  let sawVoices = null;
+  let sawOffAt = 0;
+
+  /** Notes of the synthesizer: a deep root and the chord above it. */
+  function sawNotes() {
+    const { root, chord, bar } = playing;
+    const [first, second, third] = voicing(root, chord);
+    // Of own files only the key is known, so the third would often be wrong.
+    return [first - 24, first - 12, bar < 0 ? first : second, third];
+  }
+
+  function setSaw(value) {
+    const now = audio.currentTime;
+    if (value > 0) {
+      sawOffAt = now;
+      sawVoices ??= sawNotes().map((note, i) => tone(i ? 'super' : 'saw', note, now, { volume: i ? 0.42 : 0.6, target: sawFilter, hold: true, attack: 0.03 }));
+    } else if (sawVoices && now - sawOffAt > 0.5) {
+      sawVoices.forEach(({ source }) => source.stop());
+      sawVoices = null;
+    }
+    glide(sawLevel.gain, value > 0 ? 0.6 + 0.8 * value : 0, 0.04);
+    glide(sawFilter.frequency, 160 * 45 ** value, 0.04);
+  }
+
+  /** Lets the synthesizer follow the chords and snarl in time. */
+  function stepSaw(step, at, beat, gap) {
+    if (!sawVoices) {
+      return;
+    }
+    sawNotes().forEach((note, i) => sawVoices[i].source.playbackRate.setTargetAtTime(2 ** (note / 12), at, 0.012));
+    sawFilter.detune.cancelScheduledValues(at);
+    if (gap) {
+      // Closed as far as possible right before a drop.
+      sawFilter.detune.setValueAtTime(-9600, at);
+    } else if (step % 2 === 0) {
+      sawFilter.detune.setValueAtTime(1300, at);
+      sawFilter.detune.linearRampToValueAtTime(-500, at + beat * 1.9);
+    }
+  }
+
   function wobble(voice, at) {
     const lfo = audio.createOscillator();
     lfo.frequency.value = 1 / (playing.beat * 3);
@@ -648,16 +691,16 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
     /**
      * Applies the controls of the desk.
      *
-     * @param {{cross: number, filters: number[], stems: number[], lead: number, echo: boolean, decks: any[]}} controls - Current state.
+     * @param {{cross: number, filters: number[], stems: number[], lead: number, echo: number, saw: number, decks: any[]}} controls - Current state.
      */
-    set({ cross, filters, stems, lead, echo: throwing, decks }) {
+    set({ cross, filters, stems, lead, echo: throwing, saw, decks }) {
       desks.forEach((desk, d) => {
         const volume = Math.cos(((d === 0 ? 1 + cross : 1 - cross) * Math.PI) / 4);
         desk.wanted = volume < 0.02 ? 0 : volume;
         const scratching = desk.scratchUntil > audio.currentTime ? 0.25 : 1;
         glide(desk.level.gain, desk.wanted * scratching);
         glide(desk.airy.gain, desk.wanted * scratching * 0.2);
-        glide(desk.throwEcho.gain, throwing ? 0.75 : 0);
+        glide(desk.throwEcho.gain, 0.75 * throwing);
         const value = filters[d];
         glide(desk.low.frequency, value < -0.03 ? 18000 * 0.007 ** min(1, -value) : 20000);
         glide(desk.high.frequency, value > 0.03 ? 24 * 180 ** min(1, value) : 18);
@@ -673,7 +716,10 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
         glide(desk.mids.gain, stems[d] & 4 ? (stems[d] & 8 ? 0 : -9) : -26);
         glide(desk.highs.gain, stems[d] & 1 ? 0 : -34);
       });
-      glide(main.gain, throwing ? 0.5 : 0.62);
+      glide(main.gain, 0.62 - 0.12 * throwing);
+      if (sounds.super && sounds.saw) {
+        setSaw(saw);
+      }
     },
 
     /**
@@ -712,6 +758,7 @@ export function createMixer(audio, out, { SONGS, SECTIONS, BAR, SECTION, follow 
       } else if (!rise) {
         thin.frequency.setTargetAtTime(18, at, 0.03);
       }
+      stepSaw(step, at, beat, gap);
       desks.forEach((desk, d) => {
         const deck = planned(state.decks[d], step);
         const own = state.crate.find(({ id }) => id === deck.song);

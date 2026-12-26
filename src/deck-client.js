@@ -8,7 +8,7 @@
  * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number}} listenTo - Finds tempo and key of a file.
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs.
  */
-export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips) {
+export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips, sheet, deckLights, createLightShow) {
   const TAU = Math.PI * 2;
   const { SONGS, SECTIONS, BAR, SECTION, TEMPO } = recipes;
   const follow = deckHarmony(recipes);
@@ -30,7 +30,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   let voice = 0;
   let octave = 0;
   /** Controls as this browser shows them; own changes count at once, those of others when they arrive. */
-  const desk = { cross: -1, filters: [0, 0], stems: [15, 15], echo: false };
+  const desk = { cross: -1, filters: [0, 0], stems: [15, 15], echo: false, echoKnob: 0, saw: 0 };
   const touched = new Map();
   const unsent = new Map();
 
@@ -101,9 +101,12 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     return true;
   }
 
+  /** Loudest echo that anybody asks for, from 0 to 1. */
+  const echoLevel = () => Math.max(Number(desk.echo), desk.echoKnob, state?.m[5] ?? 0);
+
   function applyControls() {
     if (mixer && kit.info.decks) {
-      mixer.set({ ...desk, echo: desk.echo || Boolean(state?.m[5]), lead: kit.info.lead, decks: kit.info.decks });
+      mixer.set({ ...desk, echo: echoLevel(), saw: Math.max(desk.saw, state?.m[6] ?? 0), lead: kit.info.lead, decks: kit.info.decks });
     }
   }
 
@@ -204,7 +207,8 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   function throwEcho(on) {
     if (desk.echo !== on) {
       desk.echo = on;
-      kit.send({ t: 'echo', on });
+      // Letting go of the button gives the echo back to the knob.
+      kit.send(on ? { t: 'echo', on } : { t: 'echo', v: desk.echoKnob });
       applyControls();
       renderControls();
     }
@@ -550,7 +554,29 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   });
   pressed(tabs[0], true);
 
-  const chords = createChords(kit, tools, bandGrips(tools), follow, recipes);
+  const chords = createChords(kit, tools, bandGrips(tools), follow, sheet, recipes, () => desk.stems);
+
+  /* ---------- Light show ---------- */
+
+  const dropped = { at: -1e9, power: 0 };
+  let dark = -1e9;
+  const marks = [];
+  /** Remembers something short that the lamps should show. */
+  function mark(type, value = 0, color = 0) {
+    marks.push({ type, at: position(), value, color });
+    marks.splice(0, marks.length - 12);
+  }
+  const lights = createLightShow(kit, deckLights(follow, recipes), () => {
+    if (!kit.myId || !kit.info.decks || offset === null) {
+      return null;
+    }
+    const now = position();
+    const { drop } = kit.info;
+    if (drop && now >= drop.at) {
+      Object.assign(dropped, drop);
+    }
+    return { info: kit.info, now, stems: desk.stems, hype: state?.hype ?? 0.5, dropped, marks, dark };
+  });
 
   /* ---------- Arduino and Stream Deck ---------- */
 
@@ -560,7 +586,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       drop: { icon: '💥', label: 'DROP', name: 'DROP (halten, loslassen)', color: '#ff3d8b', start: () => rise(true), stop: () => rise(false), on: () => Boolean(kit.info.rise || kit.info.drop), text: () => (kit.info.rise ? 'LOSLASSEN' : 'DROP') },
       scratch: { icon: '💿', label: 'Scratch', color: '#ffffff', start: () => holdScratch(true), stop: () => holdScratch(false) },
       horn: { icon: '📯', label: 'Horn', color: '#ffcf3a', start: () => pad(0) },
-      echo: { icon: '🗻', label: 'Echo', color: '#8fd3ff', start: () => throwEcho(true), stop: () => throwEcho(false), on: () => desk.echo || Boolean(state?.m[5]) },
+      echo: { icon: '🗻', label: 'Echo', color: '#8fd3ff', start: () => throwEcho(true), stop: () => throwEcho(false), on: () => echoLevel() > 0 },
       brake: { icon: '🛑', label: 'Bremse', color: '#ff5454', start: () => pad(1) },
       hey: { icon: '📣', label: 'Hey!', color: '#ffb35a', start: () => pad(2) },
       laser: { icon: '🔫', label: 'Laser', color: '#8df0b0', start: () => pad(3) },
@@ -568,6 +594,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       wipe: { icon: '🗑', label: 'Löschen', name: 'Eigene Aufnahme löschen', color: '#b79bff', start: () => kit.send({ t: 'wipe' }), on: () => false },
       voice: { icon: '🎹', label: 'Instrument', name: 'Nächstes Instrument', color: '#ff7ad9', start: () => chooseVoice(voice + 1), text: () => VOICES[voice].split(' ')[1] },
       slower: { icon: '🐢', label: 'Tempo −', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: -1 }) },
+      pace: { icon: '⏳', label: 'Akkordtempo', name: 'Akkorde über 1 oder 2 Takte', color: '#c86bff', start: () => kit.send({ t: 'pace', n: kit.info.pace === 2 ? 1 : 2 }), on: () => kit.info.pace === 2, text: () => (kit.info.pace === 2 ? '2 Takte' : '1 Takt') },
       chords: { icon: '🎼', label: 'Akkorde', name: 'Akkorde anzeigen', color: '#c86bff', start: chords.toggle, on: chords.shown },
       faster: { icon: '🐇', label: 'Tempo +', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: 1 }) },
     };
@@ -588,6 +615,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     let asked = 0;
     createGear(kit, gear, {
       actions,
+      wled: lights.wled,
       ready: () => Boolean(kit.myId && kit.info.decks),
       lead: () => kit.info.lead ?? 0,
       turn,
@@ -597,6 +625,15 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
           asked = bpm;
           unsent.set('tempo', { t: 'tempo', bpm });
         }
+      },
+      level(key, value) {
+        // A little rest at the start, so that a knob turned down is really off.
+        const v = Math.max(0, (value - 0.04) / 0.96);
+        desk[key === 'saw' ? 'saw' : 'echoKnob'] = v;
+        if (key === 'saw' || !desk.echo) {
+          unsent.set(key, { t: key, v });
+        }
+        applyControls();
       },
       scratch(d, move) {
         spin[d] += move * 7;
@@ -765,6 +802,15 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   }
 
   function handleEvent([type, a, b, c, d]) {
+    if (type === 'note' && d) {
+      mark('note', b, c);
+    } else if (type === 'pad' && ['horn', '', 'hey', 'laser'][b]) {
+      mark(['horn', '', 'hey', 'laser'][b]);
+    } else if (type === 'scratch') {
+      mark('scratch', c);
+    } else if (type === 'brake') {
+      dark = b;
+    }
     const audible = a !== kit.myId && sounding() && mixer.ready();
     if (type === 'note' && audible) {
       if (d) {
@@ -832,7 +878,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
         filter.valueAsNumber = desk.filters[d];
       }
     });
-    pressed(PADS[2], desk.echo || state?.m[5]);
+    pressed(PADS[2], echoLevel() > 0);
   }
 
   function renderDesk() {
@@ -1329,6 +1375,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       moveByKeys(dt);
       renderRecording(now);
       chords.draw(now);
+      lights.draw();
       drawWaves(now);
       drawDisc(0, now);
       drawDisc(1, now);

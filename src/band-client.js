@@ -6,8 +6,9 @@
  * @param {(audio: BaseAudioContext, out: AudioNode, tools: any) => any} createBand - Synthesizer.
  * @param {any} tools - Result of `bandTools`.
  * @param {(tools: any) => any} bandGrips - Fingerings of the chords.
+ * @param {any} sheet - Result of `drumNotes`.
  */
-export function runBand(createKit, createBand, tools, bandGrips) {
+export function runBand(createKit, createBand, tools, bandGrips, sheet) {
   const TAU = Math.PI * 2;
   const { STEPS, STYLES, QUALITIES, SCALE, PROGRESSIONS, KEYS } = tools;
   const TRACKS = {
@@ -548,7 +549,7 @@ export function runBand(createKit, createBand, tools, bandGrips) {
     const { INSTRUMENTS, gripOf, gripText, gripPicture } = bandGrips(tools);
     const [state, ...saved] = (kit.store.get('localStorage', 'rs-grips') || 'off ukulele').split(' ');
     let showing = state === 'on';
-    const wanted = new Set(saved.filter((name) => Object.hasOwn(INSTRUMENTS, name)));
+    const wanted = new Set(saved.filter((name) => name === 'drums' || Object.hasOwn(INSTRUMENTS, name)));
     const bar = make('div', box, 'tiles');
     bar.id = 'gripBar';
     const toggle = (action) => () => {
@@ -599,6 +600,31 @@ export function runBand(createKit, createBand, tools, bandGrips) {
         });
       });
     }
+    const node = button(bar, '🥁 Schlagzeug', toggle(() => (wanted.has('drums') ? wanted.delete('drums') : wanted.add('drums'))));
+    const heading = make('h2', box);
+    const notes = make('div', box, 'drumBox');
+    notes.id = 'drumBox';
+    const picture = make('div', notes);
+    make('i', notes);
+    const legend = make('small', notes);
+    const VOICES = ['kick', 'snare', 'clap', 'hat', 'open', 'tom', 'bell', 'shaker'];
+    let drawn = '';
+    refresh(() => {
+      node.hidden = !showing;
+      press(node, wanted.has('drums'));
+      heading.hidden = notes.hidden = !showing || !wanted.has('drums');
+      if (notes.hidden) {
+        return;
+      }
+      text(heading, `Schlagzeug${{ 0.5: ', halb so schnell gespielt', 2: ', doppelt so schnell gespielt' }[kit.info.speed.beat] ?? ''}`);
+      const steps = stepsOf('beat');
+      if (drawn !== steps.join()) {
+        drawn = steps.join();
+        const parts = Object.fromEntries(VOICES.map((voice, r) => [voice, steps.map((mask) => (mask >> r) & 1)]));
+        picture.innerHTML = sheet.picture(parts);
+        text(legend, sheet.legend(parts) || 'Der Beat ist noch leer');
+      }
+    });
   }
   {
     const box = $('chords');
@@ -1076,6 +1102,10 @@ export function runBand(createKit, createBand, tools, bandGrips) {
     }
     if (page === 'chords') {
       drawBeat(now, heard);
+      const place = placeOf('beat');
+      const cursor = $('drumBox').children[1];
+      cursor.hidden = place < 0;
+      cursor.style.left = `${sheet.placeOf(place + (kit.info.speed.beat === 2 ? (now * 2) % 1 : kit.info.speed.beat === 0.5 ? (now / 2) % 1 : now % 1)) * 100}%`;
     }
     if (!$('mix').hidden) {
       Object.keys(TRACKS).forEach((name) => drawMini(name, placeOf(name)));
