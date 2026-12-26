@@ -224,7 +224,11 @@ test('statistics count real damage, healing and rescues for the right hero and s
   game.heal(b, 20, a);
   game.heal(b, 5);
   assert.equal(of(game, 'Anna').heal, 20);
-  game.hurt(b, 9999);
+  // A single hit is limited, so it takes several.
+  for (let i = 0; i < 5; i++) {
+    b.safe = 0;
+    game.hurt(b, 9999);
+  }
   assert.deepEqual([of(game, 'Ben').taken, of(game, 'Ben').downs], [55, 1]);
   Object.assign(b, { x: a.x, y: a.y, revive: 0.999, spare: 0 });
   game.stepHero(b, 0.1);
@@ -298,6 +302,7 @@ test('friends benefit from abilities, and a miracle brings everybody back', () =
   game.stepHero(b, 1);
   assert.ok(b.hp > 20);
   Object.assign(b, { hp: 0, revive: 0 });
+  a.lock = 0;
   game.action(a.id, 'skill4');
   game.stepHero(b, 1 / 60);
   assert.ok(b.hp > 0);
@@ -320,4 +325,33 @@ test('the difficulty makes monsters tougher and raises the reward', () => {
   for (const column of [hp, damage, gold]) {
     assert.ok(column.every((value, i) => i === 0 || value > column[i - 1]), String(column));
   }
+});
+
+test('an ability blocks the others for a second, and no single hit ends a run', () => {
+  const game = new CryptGame(null, () => 0.5);
+  const p = game.addPlayer('Anna', { token: 'user:a' });
+  p.profile.skills = { ritter: 3 };
+  game.receive(p.id, { t: 'class', id: 'ritter' });
+  game.receive(p.id, { t: 'ready' });
+  game.step(1 / 60);
+  game.monsters = [];
+  game.action(p.id, 'skill4');
+  assert.ok(p.waits[2] > 0);
+  game.action(p.id, 'skill2');
+  game.action(p.id, 'skill');
+  assert.equal(p.waits[0], 0);
+  assert.ok(p.skillWait <= 0);
+  game.stepHero(p, 0.5);
+  game.action(p.id, 'skill2');
+  assert.equal(p.waits[0], 0, 'still blocked');
+  game.stepHero(p, 0.6);
+  game.action(p.id, 'skill2');
+  assert.ok(p.waits[0] > 0);
+
+  Object.assign(p, { hp: p.max, safe: 0, spin: 0 });
+  game.hurt(p, 1e6);
+  assert.ok(p.hp >= p.max * 0.59);
+  const { hp } = p;
+  game.hurt(p, 1e6);
+  assert.equal(p.hp, hp, 'a short pause after a hard hit');
 });

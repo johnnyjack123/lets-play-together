@@ -24,7 +24,7 @@ export const CARDS = {
   weite: ['📏', 'Lange Arme', '+15 % Reichweite', 4, 0],
   regen: ['🍲', 'Omas Suppe', 'Heilt 1 Leben pro Sekunde', 4, 0],
   panzer: ['🪖', 'Topfhelm', '−10 % erlittener Schaden', 4, 0],
-  skill: ['🌀', 'Übung', 'Fähigkeiten laden 18 % schneller', 4, 0],
+  skill: ['🌀', 'Übung', 'Fähigkeiten laden 13 % schneller', 4, 0],
   drama: ['📣', 'Großes Drama', 'Fähigkeiten wirken 30 % stärker', 4, 0],
   dash: ['💨', 'Rutschige Socken', 'Rolle lädt 25 % schneller', 3, 0],
   schwung: ['🤸', 'Schwung', 'Nach der Rolle 2 Sekunden +35 % Schaden', 3, 0],
@@ -73,7 +73,7 @@ export const FOREVER = {
   krit: ['🎯', 'Zielwasser', '+3 % kritische Treffer', 5, 55, 1.55],
   panzer: ['🧥', 'Dicke Jacke', '−3 % erlittener Schaden', 6, 60, 1.6],
   beine: ['👟', 'Neue Sohlen', '+2 % Lauftempo', 5, 50, 1.6],
-  skill: ['📖', 'Fachbuch', 'Fähigkeiten laden 4 % schneller', 6, 60, 1.55],
+  skill: ['📖', 'Fachbuch', 'Fähigkeiten laden 3 % schneller', 6, 60, 1.55],
   pflege: ['🩹', 'Erste Hilfe', '+8 % Heilung', 5, 50, 1.5],
   gold: ['🪙', 'Spürnase', '+10 % Gold', 5, 70, 1.7],
   rabatt: ['🏷️', 'Stammkunde', '−10 % Preise beim Händler', 3, 90, 1.8],
@@ -175,8 +175,15 @@ const SPIKE_TIME = 0.8;
 const HERO_LIMIT = 8;
 /* Counters of a hero that belong to the run, next to the cards */
 const RUN_FIELDS = ['picks', 'spare', 'dice', 'fine', 'blood', 'curse'];
-const HP_GROWTH = 1.42;
-const DAMAGE_GROWTH = 1.25;
+/* Health and damage of monsters on a floor. Health keeps up with the cards of the heroes; damage has to grow
+   much slower, because heroes gain far less health than damage. */
+const healthOn = (floor) => 1.7 * 1.34 ** (floor - 1);
+const damageOn = (floor) => 1.5 * 1.13 ** (floor - 1);
+/* The most a single hit may take, as a share of the full health, and the pause after a hard one in seconds */
+const HIT_LIMIT = 0.4;
+const MERCY = 0.4;
+/* Every ability blocks the others for this long, in seconds */
+const LOCK = 1;
 /* How much monsters endure, how hard they hit and how much gold there is, by difficulty */
 const TOUGH = [0.75, 1, 1.18, 1.45];
 const FIERCE = [0.7, 1, 1.18, 1.45];
@@ -307,7 +314,7 @@ export class CryptGame extends Roster {
       p.safe = Math.max(p.safe, 0.3);
       p.dashWait = p.dashPause;
       p.swing = 2;
-    } else if (what === 'skill' && p.skillWait <= 0) {
+    } else if (what === 'skill' && p.skillWait <= 0 && p.lock <= 0) {
       this.useSkill(p);
     } else if (/^skill[2-4]$/.test(what)) {
       this.cast(p, Number(what[5]) - 2);
@@ -457,8 +464,8 @@ export class CryptGame extends Roster {
         p: heroes.map((p) => [
           p.id, r(p.x * 10) / 10, r(p.y * 10) / 10, r(p.vx), r(p.vy), Math.ceil(p.hp), p.max,
           (p.spin > 0 ? 1 : 0) | (p.dash > 0 ? 2 : 0) | (p.safe > 0 ? 4 : 0) | (p.cards.blase && p.bubble <= 0 ? 8 : 0) | (p.cards.riese ? 16 : 0) | (p.swing > 0 && p.cards.schwung ? 32 : 0) | (p.rage > 0 ? 64 : 0) | (p.haste > 0 ? 128 : 0) | (p.bless > 0 ? 256 : 0), r(p.face * 100) / 100,
-          r((Math.max(0, p.skillWait) / p.skillPause) * 100) / 100, r((Math.max(0, p.dashWait) / p.dashPause) * 100) / 100, r(p.revive * 100) / 100, p.cards.kugel ?? 0, p.cards.hamster ?? 0,
-          p.waits.slice(0, this.unlocked(p)).map((wait, i) => Math.ceil((Math.max(0, wait) / this.pauseOf(p, i)) * 100) / 100),
+          r(Math.max(0, p.skillWait / p.skillPause, p.lock / LOCK) * 100) / 100, r((Math.max(0, p.dashWait) / p.dashPause) * 100) / 100, r(p.revive * 100) / 100, p.cards.kugel ?? 0, p.cards.hamster ?? 0,
+          p.waits.slice(0, this.unlocked(p)).map((wait, i) => Math.ceil(Math.max(0, wait / this.pauseOf(p, i), p.lock / LOCK) * 100) / 100),
         ]),
         m: this.monsters.filter(near).map((m) => [
           m.id, m.type, r(m.x), r(m.y), r((m.hp / m.max) * 100) / 100,
@@ -724,7 +731,7 @@ export class CryptGame extends Roster {
   /** Turns an ordinary monster into a big one with fixed health for the first floor. */
   toughen(m, health, xp) {
     m.elite = true;
-    m.max = health * TOUGH[this.difficulty] * HP_GROWTH ** (this.floor - 1) * (1 + 0.75 * (this.players.size - 1));
+    m.max = health * TOUGH[this.difficulty] * healthOn(this.floor) * (1 + 0.75 * (this.players.size - 1));
     m.hp = m.max;
     m.radius *= 1.5;
     m.damage *= 1.4;
@@ -737,9 +744,9 @@ export class CryptGame extends Roster {
     const boss = Object.hasOwn(BOSSES, type);
     const others = this.players.size - 1;
     const crowd = boss ? 1 + 0.75 * others : 1 + 0.52 * others;
-    const max = hp * TOUGH[this.difficulty] * HP_GROWTH ** (this.floor - 1) * crowd * (this.quirk === 'horde' && !boss ? 0.6 : 1);
+    const max = hp * TOUGH[this.difficulty] * healthOn(this.floor) * crowd * (this.quirk === 'horde' && !boss ? 0.6 : 1);
     const m = {
-      id: this.nextId++, type, x, y, vx: 0, vy: 0, hp: max, max, speed: speed * (0.92 + this.random() * 0.16) * (this.quirk === 'mond' ? 1.25 : 1), damage: damage * 1.25 * FIERCE[this.difficulty] * (1 + others * 0.15) * DAMAGE_GROWTH ** (this.floor - 1),
+      id: this.nextId++, type, x, y, vx: 0, vy: 0, hp: max, max, speed: speed * (0.92 + this.random() * 0.16) * (this.quirk === 'mond' ? 1.25 : 1), damage: damage * FIERCE[this.difficulty] * (1 + others * 0.15) * damageOn(this.floor),
       range, pause, wait: 0.5 + this.random() * 0.8, radius, xp, room, boss, awake: false, windup: 0, frozen: 0, poison: 0, poisonBy: null, dash: 0, mode: 0, special: 3,
     };
     [m.x, m.y] = this.freeSpot(x, y, Math.min(radius, 20));
@@ -819,14 +826,14 @@ export class CryptGame extends Roster {
       for (const p of heroes) {
         if (p.spiked <= 0 && this.cell(p.x, p.y) === '^') {
           p.spiked = 1;
-          this.hurt(p, 9 * DAMAGE_GROWTH ** (this.floor - 1));
+          this.hurt(p, 9 * damageOn(this.floor));
         }
       }
       for (const m of this.monsters) {
         if (m.hp > 0 && !m.boss && !m.prop && !FLYING.has(m.type) && !(m.spiked > this.time) && this.cell(m.x, m.y) === '^') {
           m.spiked = this.time + 1;
-          m.hp = Math.max(1, m.hp - 10 * HP_GROWTH ** (this.floor - 1));
-          this.events.push(['hit', Math.round(m.x), Math.round(m.y), Math.round(10 * HP_GROWTH ** (this.floor - 1)), 0, 0]);
+          m.hp = Math.max(1, m.hp - 10 * healthOn(this.floor));
+          this.events.push(['hit', Math.round(m.x), Math.round(m.y), Math.round(10 * healthOn(this.floor)), 0, 0]);
         }
       }
     }
@@ -1021,9 +1028,9 @@ export class CryptGame extends Roster {
     p.care = 1 + ever('pflege') * 0.08;
     p.crit = 0.05 + card('krit') * 0.1 + ever('krit') * 0.03;
     p.power = 1 + card('drama') * 0.3;
-    p.skillPause = base.skill * 0.82 ** card('skill') * 0.96 ** ever('skill');
+    p.skillPause = base.skill * 0.87 ** card('skill') * 0.97 ** ever('skill');
     p.dashPause = 2.6 * 0.75 ** card('dash') * 0.7 ** ever('rolle');
-    for (const [key, value] of Object.entries({ wait: 0, skillWait: 0, dashWait: 0, dash: 0, dx: 1, dy: 0, face: 0, safe: 0, spin: 0, revive: 0, orbit: 0, spare: 0, dice: 0, fine: 0, blood: 0, curse: 0, swing: 0, bubble: 0, spiked: 0, pet: 0, meteor: 3, swings: 0, rage: 0, rageBonus: 0, haste: 0, bless: 0 })) {
+    for (const [key, value] of Object.entries({ wait: 0, skillWait: 0, dashWait: 0, dash: 0, dx: 1, dy: 0, face: 0, safe: 0, spin: 0, revive: 0, orbit: 0, spare: 0, dice: 0, fine: 0, blood: 0, curse: 0, swing: 0, bubble: 0, spiked: 0, pet: 0, meteor: 3, swings: 0, rage: 0, rageBonus: 0, haste: 0, bless: 0, lock: 0 })) {
       p[key] ??= value;
     }
     p.waits ??= [0, 0, 0];
@@ -1093,6 +1100,7 @@ export class CryptGame extends Roster {
     }
     p.wait -= dt;
     p.skillWait -= dt;
+    p.lock = Math.max(0, p.lock - dt);
     p.dashWait -= dt;
     p.waits = p.waits.map((wait) => Math.max(0, wait - dt));
     p.rage = Math.max(0, p.rage - dt);
@@ -1256,6 +1264,7 @@ export class CryptGame extends Roster {
 
   useSkill(p) {
     p.skillWait = p.skillPause;
+    p.lock = LOCK;
     this.events.push(['skill', p.id, p.kind, Math.round(p.x), Math.round(p.y)]);
     if (p.kind === 'ritter') {
       p.spin = 1.7 + (p.cards.dreh ?? 0);
@@ -1299,7 +1308,7 @@ export class CryptGame extends Roster {
 
   /** Uses a further ability. Without anything to aim at it stays ready. */
   cast(p, index) {
-    if (index >= this.unlocked(p) || p.waits[index] > 0) {
+    if (index >= this.unlocked(p) || p.waits[index] > 0 || p.lock > 0) {
       return;
     }
     const near = (radius) => this.monsters.filter((m) => m.hp > 0 && !m.prop && Math.hypot(m.x - p.x, m.y - p.y) < radius + m.radius && (FLYING.has(m.type) || this.sees(p, m)))
@@ -1374,6 +1383,7 @@ export class CryptGame extends Roster {
       }
     }
     p.waits[index] = this.pauseOf(p, index);
+    p.lock = LOCK;
     this.events.push(['cast', p.id, id, Math.round(p.x), Math.round(p.y)]);
   }
 
@@ -1451,8 +1461,8 @@ export class CryptGame extends Roster {
   /** Barrels hurt everybody around them, crates may hold something. */
   breakProp(p, m) {
     if (m.type === 'fass') {
-      this.zone(m.x, m.y, 115, 0.28, 14 * DAMAGE_GROWTH ** (this.floor - 1));
-      this.zones.at(-1).blast = 48 * HP_GROWTH ** (this.floor - 1);
+      this.zone(m.x, m.y, 115, 0.28, 14 * damageOn(this.floor));
+      this.zones.at(-1).blast = 48 * healthOn(this.floor);
       this.zones.at(-1).by = p;
     } else if (this.random() < 0.25) {
       this.drop('heart', m.x, m.y);
@@ -1476,8 +1486,8 @@ export class CryptGame extends Roster {
     this.tally.add(p.tally, 'kills', 1);
     this.events.push(['kill', m.id, Math.round(m.x), Math.round(m.y), m.type]);
     this.heal(p, (p.cards.vampir ?? 0) * 2, p);
-    p.skillWait -= (p.cards.uhr ?? 0) * 0.5;
-    p.waits = p.waits.map((wait) => wait - (p.cards.uhr ?? 0) * 0.5);
+    p.skillWait -= (p.cards.uhr ?? 0) * 0.3;
+    p.waits = p.waits.map((wait) => wait - (p.cards.uhr ?? 0) * 0.3);
     if (m.goal) {
       this.goal.left--;
       this.events.push(['goal', this.goal.kind, this.goal.left]);
@@ -1554,7 +1564,9 @@ export class CryptGame extends Roster {
       this.events.push(['pop', p.id]);
       return;
     }
-    const value = amount * p.armor * (p.spin > 0 ? 0.5 : 1);
+    const value = Math.min(p.max * HIT_LIMIT, amount * p.armor * (p.spin > 0 ? 0.5 : 1));
+    // Several monsters at once must not end a run within a blink.
+    p.safe = value > p.max * 0.15 ? MERCY : p.safe;
     this.tally.add(p.tally, 'taken', Math.min(value, p.hp));
     p.hp -= value;
     this.events.push(['ouch', p.id, Math.round(value)]);
