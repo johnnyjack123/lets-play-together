@@ -20,9 +20,18 @@ export function deckHarmony({ SONGS, BAR }) {
   /** What a deck does at a step, including the change that is planned for the next bar. */
   const planned = (deck, step) => (deck.next && step >= deck.next.at ? { ...deck.next, roll: null } : deck);
 
+  /** Chord of a bar of an own file. Goes by the time in the file, so it still fits after the first beat has been corrected. */
+  function heardChord(own, bar) {
+    const middle = own.beat + ((bar + 0.5) * 240) / own.bpm;
+    const index = Math.floor(((middle - own.first) * own.bpm) / 240);
+    const code = own.chords.charCodeAt(Math.max(0, Math.min(own.chords.length - 1, index))) - 65;
+    return [code >> 1, code & 1 ? 'm' : 'M'];
+  }
+
   /**
    * Key and chord that everything follows, taken from the leading deck. `deck` is the deck they come from (-1 for none),
-   * `bar` the place in the four chords of the song (-1 if only the key is known).
+   * `bar` the place in the four chords of the song (-1 if only the key is known). Own files also have `list`, the four
+   * chords around this bar.
    */
   function harmony(state, step) {
     for (const d of [state.lead, 1 - state.lead]) {
@@ -37,7 +46,14 @@ export function deckHarmony({ SONGS, BAR }) {
         if (own) {
           // Changing the tempo of a file changes its key as well.
           const root = own.root + 12 * Math.log2(state.bpm / own.bpm);
-          return { root: root > 6 ? root - 12 : root, chord: [0, 'm'], deck: d, bar: -1 };
+          const key = { root: root > 6 ? root - 12 : root, deck: d };
+          if (!own.chords) {
+            return { ...key, chord: [0, 'm'], bar: -1 };
+          }
+          const bars = own.steps / BAR;
+          const bar = ((Math.floor(songStep(deck, step) / BAR) % bars) + bars) % bars;
+          const list = [0, 1, 2, 3].map((i) => heardChord(own, bar - (bar % 4) + i));
+          return { ...key, chord: list[bar % 4], bar: bar % 4, list };
         }
       }
     }
@@ -175,17 +191,19 @@ export function createChords(kit, tools, grips, follow, sheet, { SONGS, SECTIONS
     }
     const step = Math.floor(now);
     const { info } = kit;
-    const length = BAR * (info.pace ?? 1);
-    text(pace, info.pace === 2 ? 'je 2 Takte' : 'je 1 Takt');
     const here = follow.harmony(info, step);
     const deck = here.deck < 0 ? null : follow.planned(info.decks[here.deck], step);
     const song = deck && SONGS[deck.song];
-    const list = song ? song.chords.map((chord) => follow.chordOf(here.root, chord)) : deck ? [follow.chordOf(here.root, here.chord)] : [];
+    // The chords of a file are as long as they are, only the built-in songs can stretch theirs.
+    const slow = (!deck || song) && info.pace === 2;
+    const length = slow ? BAR * 2 : BAR;
+    text(pace, slow ? 'je 2 Takte' : 'je 1 Takt');
+    const list = song ? song.chords.map((chord) => follow.chordOf(here.root, chord)) : deck ? (here.list ?? [here.chord]).map((chord) => follow.chordOf(here.root, chord)) : [];
     const key = JSON.stringify([here.deck, deck?.song, list]);
     if (key !== drawn) {
       drawn = key;
       const own = deck && !song ? info.crate.find(({ id }) => id === deck.song) : null;
-      text(title, song ? `Deck ${'AB'[here.deck]}: ${song.name}` : own ? `Deck ${'AB'[here.deck]}: eigene Datei, nur die Tonart ist bekannt` : 'Gerade läuft keine Platte');
+      text(title, song ? `Deck ${'AB'[here.deck]}: ${song.name}` : own ? `Deck ${'AB'[here.deck]}: eigene Datei, ${here.list ? 'Akkorde nach Gehör' : 'nur die Tonart ist bekannt'}` : 'Gerade läuft keine Platte');
       tiles.forEach((tile, i) => {
         tile.hidden = !list[i];
         text(tile, list[i] ? tools.chordName({ d: list[i].d, q: list[i].q }, 0) : '');
@@ -201,7 +219,7 @@ export function createChords(kit, tools, grips, follow, sheet, { SONGS, SECTIONS
       drumPicture.innerHTML = song ? sheet.picture(drumsOf(song)) : '';
     }
     const playing = here.bar < 0 ? 0 : here.bar;
-    const into = deck ? mod((song ? follow.songStep(deck, step) : step) + now - step, length) : 0;
+    const into = deck ? mod((song || here.list ? follow.songStep(deck, step) : step) + now - step, length) : 0;
     for (const nodes of [tiles, ...rows.map(({ cells }) => cells)]) {
       nodes.forEach((node, i) => node.classList.toggle('now', Boolean(deck) && i === playing));
     }

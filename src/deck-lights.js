@@ -145,12 +145,54 @@ export function deckLights(follow, { SONGS, SECTIONS, SECTION, BAR }) {
  *
  * @param {any} kit - Shared browser toolkit.
  * @param {any} lights - Result of `deckLights`.
- * @param {{allowed: () => boolean, open: () => void}} board - Menu of the lamps, for the host at the computer.
+ * @param {any} looks - Result of `lightLooks`.
+ * @param {() => void} openDesk - Opens the light desk, at computers.
+ * @param {() => number[]} levels - Current levels for `signal`.
+ * @param {(id: number) => number} phaseOf - Place of a light in the spectrum.
  * @param {() => any} look - Current input for `scene`, or `null` before the game has started.
- * @returns {{shown: () => boolean, draw: () => void, onMessage: (message: any) => void, wled: {connect: () => void, disconnect: () => void, active: () => boolean, status: () => string}}} Controls.
+ * @returns {{shown: () => boolean, enter: () => void, preview: (look: any, id: number) => number[], draw: () => void, onMessage: (message: any) => void, wled: {connect: () => void, disconnect: () => void, active: () => boolean, status: () => string}}} Controls.
  */
-export function createLightShow(kit, lights, board, look) {
+export function createLightShow(kit, lights, looks, openDesk, levels, phaseOf, look) {
   const { element } = kit;
+
+  /**
+   * Follows one light. It glides between the kinds of light, because sudden changes would be flashes.
+   *
+   * @returns {(wish: any, id: number, scene: any) => {own: number, level: number, rgb: number[]}} Takes the look; returns how much of
+   *   the single color covers the moving show, how bright the show is, and the single color.
+   */
+  function createFixture() {
+    const calm = looks.limiter();
+    const state = { own: null, level: 1, rgb: [0, 0, 0] };
+    let at = 0;
+    return (wish, id, scene) => {
+      const time = performance.now();
+      const share = 1 - Math.exp(-Math.min(100, time - at) / 160);
+      at = time;
+      state.own ??= wish.mode === 1 ? 1 : 0;
+      state.own += ((wish.mode === 0 ? 0 : wish.mode === 1 ? 1 : state.own) - state.own) * share;
+      state.level += ((wish.mode === 2 || kit.info.black ? 0 : wish.mode === 0 ? wish.bright : 1) - state.level) * share;
+      if (scene && state.own > 0.01) {
+        state.rgb = calm(looks.shine(wish, phaseOf(id), levels(), scene).map((value) => value * state.level), time);
+      }
+      return state;
+    };
+  }
+  const sceneNow = () => {
+    const input = look();
+    return input && lights.scene(input);
+  };
+  const previews = new Map();
+  /** Color of a light as the desk shows it. */
+  function preview(wish, id) {
+    if (!previews.has(id)) {
+      previews.set(id, createFixture());
+    }
+    const scene = sceneNow();
+    const { own, level, rgb } = previews.get(id)(wish, id, scene);
+    const show = scene ? lights.shade(scene, 0.5) : [0, 0, 0];
+    return rgb.map((value, i) => show[i] * level * (1 - own) + value * own);
+  }
 
   /* ---------- This device as a lamp ---------- */
 
@@ -171,9 +213,8 @@ export function createLightShow(kit, lights, board, look) {
   /** Id that the server gave this lamp, 0 while there is no connection. */
   let myLamp = 0;
   let found = null;
-  /** What the lamp does now. It glides to new settings, because sudden changes would be flashes. */
-  const now = { still: 0, level: 1, color: [255, 176, 102], n: 1, at: 0 };
-  let wish = { mode: 0, color: '#ffb066', bright: 1, n: 1, find: 0 };
+  const fixture = createFixture();
+  let wish = { ...looks.PLAIN, n: 1, find: 0 };
 
   const css = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
@@ -192,23 +233,17 @@ export function createLightShow(kit, lights, board, look) {
       numberAt = found === null ? numberAt : time;
       found = wish.find;
     }
-    const share = 1 - Math.exp(-Math.min(100, time - now.at) / 160);
-    now.at = time;
-    const goal = [1, 3, 5].map((i) => Number.parseInt(wish.color.slice(i, i + 2), 16));
-    // A steady light that is only fading in has no old color to come from.
-    now.color = now.still < 0.02 ? goal : now.color.map((value, i) => value + (goal[i] - value) * share);
-    now.still += ((wish.mode === 0 ? 0 : wish.mode === 1 ? 1 : now.still) - now.still) * share;
-    now.level += ((wish.mode === 2 ? 0 : wish.bright) - now.level) * share;
-    const input = now.still < 0.99 && now.level > 0.01 ? look() : null;
-    if (input) {
-      drawShow(input, w, h);
+    const scene = sceneNow();
+    const { own, level, rgb } = fixture(wish, myLamp, scene);
+    if (scene && own < 0.99 && level > 0.01) {
+      drawShow(scene, w, h);
     }
-    if (now.still > 0.01) {
-      pen.fillStyle = css(now.color, now.still);
+    pen.fillStyle = css([0, 0, 0], 1 - level);
+    pen.fillRect(0, 0, w, h);
+    if (own > 0.01) {
+      pen.fillStyle = css(rgb, own);
       pen.fillRect(0, 0, w, h);
     }
-    pen.fillStyle = css([0, 0, 0], 1 - now.level);
-    pen.fillRect(0, 0, w, h);
     number.hidden = time - numberAt > 4000;
     number.textContent = myLamp ? wish.n : '…';
     hint.hidden = time - shownAt > 7000;
@@ -216,8 +251,7 @@ export function createLightShow(kit, lights, board, look) {
       ? 'Stell die Helligkeit hoch!' : 'Schalte die automatische Displaysperre aus, dieser Browser kann das Display nicht selbst wach halten.'}`;
   }
 
-  function drawShow(input, w, h) {
-    const s = lights.scene(input);
+  function drawShow(s, w, h) {
     // Every device shows its own part of the show, so that light wanders from phone to phone.
     const shift = (wish.n * 0.618) % 1;
     const at = (u) => lights.shade(s, (u * 0.5 + shift) % 1);
@@ -353,16 +387,16 @@ export function createLightShow(kit, lights, board, look) {
   start.addEventListener('click', enter);
   kit.$('joinForm').append(start);
 
-  const opener = element('button', kit.touch ? '💡' : '💡 Lampen');
+  const opener = element('button', kit.touch ? '💡' : '💡 Licht');
   opener.className = 'tool';
   opener.id = 'lampButton';
-  opener.ariaLabel = opener.title = kit.touch ? 'Dieses Gerät als Lampe benutzen' : 'Lampen';
+  opener.ariaLabel = opener.title = kit.touch ? 'Dieses Gerät als Lampe benutzen' : 'Lichtpult';
   opener.addEventListener('click', () => {
     opener.blur();
-    if (board.allowed()) {
-      board.open();
-    } else {
+    if (kit.touch) {
       enter();
+    } else {
+      openDesk();
     }
   });
   kit.$('hud').append(opener);
@@ -374,12 +408,19 @@ export function createLightShow(kit, lights, board, look) {
   let wanted = false;
   let lamps = null;
 
+  const strip = createFixture();
   function sendFrame() {
-    const input = look();
+    const scene = sceneNow();
     // A slow connection should skip frames instead of showing old ones.
-    if (input && lamps && socket.readyState === 1 && socket.bufferedAmount < 8000) {
-      socket.send(lights.strip(lights.scene(input), lamps.count));
+    if (!scene || !lamps || !kit.info.strip || socket.readyState !== 1 || socket.bufferedAmount >= 8000) {
+      return;
     }
+    const { own, level, rgb } = strip(kit.info.strip, -1, scene);
+    const bytes = own < 0.99 ? lights.strip(scene, lamps.count) : new Uint8Array(lamps.count * 3);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.round(bytes[i] * level * (1 - own) + rgb[i % 3] * own);
+    }
+    socket.send(bytes);
   }
 
   function connect() {
@@ -427,5 +468,5 @@ export function createLightShow(kit, lights, board, look) {
     status: () => (lamps ? `Verbunden mit ${lamps.names}.` : wanted ? 'Suche das Hilfsprogramm auf diesem PC … Läuft es? Fragt der Browser nach dem lokalen Netzwerk, erlaube es.' : 'Nicht verbunden.'),
   };
 
-  return { shown: () => !lamp.hidden, draw, onMessage, wled };
+  return { shown: () => !lamp.hidden, enter, preview, draw, onMessage, wled };
 }

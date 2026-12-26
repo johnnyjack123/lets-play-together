@@ -1,3 +1,4 @@
+import { lightLooks } from './deck-looks.js';
 import { BAR, SECTION, SECTIONS, SONGS, TEMPO } from './deck-songs.js';
 import { Roster } from './roster.js';
 import { Tally } from './tally.js';
@@ -7,6 +8,7 @@ const NOTES = 20;
 const INSTRUMENTS = 7;
 const PADS = 4;
 const MAX_LAMPS = 32;
+const { PLAIN, PRESETS, clean, advance } = lightLooks();
 /** Longest build-up in steps; then the drop comes by itself. */
 const RISE_LIMIT = BAR * 8;
 const FILES = 4;
@@ -99,8 +101,17 @@ export class DeckGame extends Roster {
     this.events = [];
     /** Devices that only give light. They are no players. @type {Map<number, any>} */
     this.lamps = new Map();
-    /** Look of new lamps: 0 light show, 1 steady light, 2 off. */
-    this.lampAll = { mode: 0, color: '#ffb066', bright: 1 };
+    /** Look of new lamps, see `deck-looks.js`. */
+    this.lampAll = { ...PLAIN, ...clean(saved?.light?.all) };
+    /** Look of the LED strips behind the WLED helper. */
+    this.strip = { ...PLAIN, ...PRESETS['🥁 Beat + Burst'], ...clean(saved?.light?.strip) };
+    /** Everything dark for a moment, without losing the looks. @type {boolean} */
+    this.black = false;
+    /** Bass, mids, highs and volume from 0 to 1, measured by the browser of the host. @type {number[]} */
+    this.levels = [0, 0, 0, 0];
+    this.levelsAt = -1e9;
+    /** Where each light is on its way through the spectrum, by id; the strip has the id -1. */
+    this.hues = new Map();
     /** Number and look of devices by their key, for when the connection breaks. */
     this.knownLamps = new Map();
     this.nextLamp = 1;
@@ -125,7 +136,7 @@ export class DeckGame extends Roster {
     }
     const clean = [...String(name ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 14).join('') || 'Lampe';
     const id = this.nextLamp++;
-    this.lamps.set(id, { id, n, name: clean, key: typeof key === 'string' ? key.slice(0, 60) : '', find: 0, ...(known?.look ?? this.lampAll) });
+    this.lamps.set(id, { id, n, name: clean, key: typeof key === 'string' ? key.slice(0, 60) : '', find: 0, ...this.lampAll, ...known?.look });
     this.dirty = true;
     return id;
   }
@@ -141,37 +152,51 @@ export class DeckGame extends Roster {
       return;
     }
     this.lamps.delete(id);
+    this.hues.delete(id);
     this.dirty = true;
     if (lamp.key) {
-      const { n, mode, color, bright } = lamp;
+      const { n } = lamp;
       this.knownLamps.delete(lamp.key);
-      this.knownLamps.set(lamp.key, { n, look: { mode, color, bright } });
+      this.knownLamps.set(lamp.key, { n, look: clean(lamp) });
       if (this.knownLamps.size > MAX_LAMPS * 2) {
         this.knownLamps.delete(this.knownLamps.keys().next().value);
       }
     }
   }
 
-  /** Changes one lamp, or all of them with the id 0. Only the host of the lobby may do that. */
-  receiveLamps(p, { id, mode, color, bright, find }) {
-    const lamp = this.lamps.get(id);
+  /** Changes one lamp, the LED strips with the id -1, or everything with the id 0. Only the host of the lobby may do that. */
+  receiveLamps(p, message) {
+    const { id, find, black } = message;
+    const lamp = id === -1 ? this.strip : this.lamps.get(id);
     if (!p.host || (id !== 0 && !lamp)) {
       return;
     }
-    const change = {
-      ...([0, 1, 2].includes(mode) && { mode }),
-      ...(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) && { color: color.toLowerCase() }),
-      ...(Number.isFinite(bright) && { bright: Math.round(clamp(bright, 0.05, 1) * 100) / 100 }),
-    };
+    const change = clean(message);
     if (id === 0) {
       Object.assign(this.lampAll, change);
+      Object.assign(this.strip, change);
+      this.black = typeof black === 'boolean' ? black : this.black;
       this.lamps.forEach((each) => Object.assign(each, change));
       this.knownLamps.forEach(({ look }) => Object.assign(look, change));
     } else {
       Object.assign(lamp, change);
-      lamp.find += find === true ? 1 : 0;
+      if (id > 0 && find === true) {
+        lamp.find++;
+      }
     }
-    this.dirty = true;
+    this.touch();
+  }
+
+  /** Moves the colors of all lights on. */
+  stepLights(position, dt) {
+    const fresh = this.clock() - this.levelsAt < 1000;
+    const levels = [this.loud() ? 1 : 0, ...(fresh ? this.levels : [0, 0, 0, 0])];
+    for (const [id, look] of [[-1, this.strip], ...this.lamps]) {
+      if (!this.hues.has(id)) {
+        this.hues.set(id, { phase: 0, over: false, rest: 0 });
+      }
+      advance(look, this.hues.get(id), levels, position, dt);
+    }
   }
 
   /**
@@ -427,6 +452,11 @@ export class DeckGame extends Roster {
     } else if (t === 'tempo' && Number.isFinite(message.bpm)) {
       this.setTempo(message.bpm);
       this.did(p, '⏱️');
+    } else if (t === 'levels') {
+      if (p.host && Array.isArray(message.v) && message.v.length === 4 && message.v.every(Number.isFinite)) {
+        this.levels = message.v.map((level) => clamp(level, 0, 1));
+        this.levelsAt = this.clock();
+      }
     } else if (t === 'lamps') {
       this.receiveLamps(p, message);
     } else if (t === 'pace' && (message.n === 1 || message.n === 2)) {
@@ -483,12 +513,18 @@ export class DeckGame extends Roster {
     this.did(p, ['📯', '🛑', '🗣️', '🔫'][n]);
   }
 
-  receiveOwn(p, { id, name, bpm, beat, root, seconds }) {
+  receiveOwn(p, { id, name, bpm, beat, root, seconds, first, chords }) {
     const usable = this.files.has(id) && !this.song(id) && typeof name === 'string' && [bpm, beat, root, seconds].every(Number.isFinite)
-      && bpm >= 50 && bpm <= 220 && beat >= 0 && beat < 5 && root >= 0 && root < 12 && seconds > 5 && seconds < 1200;
+      && bpm >= 50 && bpm <= 220 && beat >= 0 && beat < 6 && root >= 0 && root < 12 && seconds > 5 && seconds < 1200;
     if (usable) {
       const title = [...name.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 40).join('') || 'Ohne Namen';
-      this.crate.push({ id, name: title, bpm, beat, root, steps: Math.max(BAR, Math.floor((((seconds - beat) * bpm) / 15) / BAR) * BAR) });
+      const heard = typeof chords === 'string' && /^[A-X]{1,1200}$/.test(chords);
+      this.crate.push({
+        id, name: title, bpm, beat, root, chords: heard ? chords : '',
+        // Where the first of the chords starts. The first beat can be corrected later, this stays.
+        first: Number.isFinite(first) && first >= 0 && first < 6 ? first : beat,
+        steps: Math.max(BAR, Math.floor((((seconds - beat) * bpm) / 15) / BAR) * BAR),
+      });
       this.events.push(['own', p.id, title]);
       this.dirty = true;
     }
@@ -568,6 +604,7 @@ export class DeckGame extends Roster {
     if (this.drop && position >= this.drop.at) {
       this.land(position);
     }
+    this.stepLights(position, dt);
     this.stepLead();
     this.stepMood(dt);
     this.stepWish(dt);
@@ -700,7 +737,7 @@ export class DeckGame extends Roster {
       t: 'info', bots: false, bpm: this.bpm, origin: this.origin, decks: this.decks.map(deck), crate: this.crate, loop: this.loop, lead: this.lead, pace: this.pace,
       rise: this.rise, drop: this.drop && { at: this.drop.at, power: this.drop.power },
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, bot: false, score: 0, rec: p.rec, host: p.host })),
-      lamps: [...this.lamps.values()].map(({ key, ...lamp }) => lamp), lampAll: this.lampAll,
+      lamps: [...this.lamps.values()].map(({ key, ...lamp }) => lamp), lampAll: this.lampAll, strip: this.strip, black: this.black,
     };
   }
 
@@ -720,6 +757,7 @@ export class DeckGame extends Roster {
       wish: wish && [wish.text, wish.lesson ? 1 : round(wish.left / wish.time), wish.hold ? round(Math.min(1, wish.held)) : 0],
       act: [...this.players.values()].filter((p) => now - p.actAt < 600).map((p) => [p.id, p.act]),
       e: this.events,
+      l: this.levels.map((value) => Math.round(value * 100) / 100), h: Object.fromEntries([...this.hues].filter(([, { phase }]) => phase > 0).map(([id, { phase }]) => [id, round(phase)])),
     };
     this.events = [];
     return message;
@@ -731,6 +769,6 @@ export class DeckGame extends Roster {
    * @returns {object} JSON-serializable data for the constructor.
    */
   save() {
-    return { guests: Math.floor(this.guests), loop: this.loop, pace: this.pace, tally: this.tally.save() };
+    return { guests: Math.floor(this.guests), loop: this.loop, pace: this.pace, light: { all: this.lampAll, strip: this.strip }, tally: this.tally.save() };
   }
 }

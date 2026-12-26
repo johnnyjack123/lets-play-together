@@ -23,8 +23,10 @@ import { createBand } from './src/band-sound.js';
 import { bandTools } from './src/band-tools.js';
 import { runDeck } from './src/deck-client.js';
 import { createChords, deckHarmony } from './src/deck-chords.js';
-import { createLampBoard } from './src/deck-lamps.js';
+import { createLightDesk } from './src/deck-light-desk.js';
+import { createShelf } from './src/deck-shelf.js';
 import { createLightShow, deckLights } from './src/deck-lights.js';
+import { lightLooks } from './src/deck-looks.js';
 import { drumNotes } from './src/drum-notes.js';
 import { listenTo } from './src/deck-ears.js';
 import { createGear, gearTools } from './src/deck-gear.js';
@@ -96,7 +98,7 @@ const routes = {
   '/kapelle.js': [javascript, `${shared}(${runBand})(createKit, ${createBand}, (${bandTools})(), ${bandGrips}, (${drumNotes})());\n`],
   '/kapelle/neues': [html, changesPage],
   '/platten': [html, deckPage],
-  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips}, (${drumNotes})(), ${deckLights}, ${createLightShow}, ${createLampBoard});\n`],
+  '/platten.js': [javascript, `${shared}${stats}(${runDeck})(createKit, createStats, ${createMixer}, ${listenTo}, ${JSON.stringify({ SONGS, SECTIONS, BAR, SECTION, TEMPO })}, ${createGear}, (${gearTools})(), ${deckHarmony}, ${createChords}, (${bandTools})(), ${bandGrips}, (${drumNotes})(), ${deckLights}, ${createLightShow}, (${lightLooks})(), ${createLightDesk}, ${createShelf});\n`],
   // Players download this helper and run it at home next to their lamps.
   '/platten/wled-relay.mjs': [javascript, readFileSync(new URL('tools/wled-relay.mjs', import.meta.url), 'utf8')],
   '/hoeher': [html, skyPage],

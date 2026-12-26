@@ -5,10 +5,11 @@
  * @param {(options: any) => any} createKit - Shared browser toolkit.
  * @param {(kit: any, options: any) => any} createStats - Statistics window.
  * @param {(audio: BaseAudioContext, out: AudioNode, recipes: any) => any} createMixer - Synthesizer and effects.
- * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number}} listenTo - Finds tempo and key of a file.
+ * @param {(samples: Float32Array, rate: number) => {bpm: number, beat: number, root: number, chords: string}} listenTo - Finds tempo, key and chords of a file.
  * @param {{SONGS: any[], SECTIONS: any[], BAR: number, SECTION: number}} recipes - The built-in songs.
+ * @param {() => any} createShelf - Keeps own songs in this browser.
  */
-export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips, sheet, deckLights, createLightShow, createLampBoard) {
+export function runDeck(createKit, createStats, createMixer, listenTo, recipes, createGear, gear, deckHarmony, createChords, tools, bandGrips, sheet, deckLights, createLightShow, looks, createLightDesk, createShelf) {
   const TAU = Math.PI * 2;
   const { SONGS, SECTIONS, BAR, SECTION, TEMPO } = recipes;
   const follow = deckHarmony(recipes);
@@ -61,7 +62,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   };
   let stats = null;
   let lights = null;
-  let lampBoard = null;
+  let lightDesk = null;
   const kit = createKit({
     net,
     room: 'platten',
@@ -72,7 +73,6 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       lights?.onMessage(message);
     },
     onInfo() {
-      lampBoard?.refresh();
       renderDesk();
       fetchFiles();
     },
@@ -570,6 +570,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   /* ---------- Light show ---------- */
 
   const dropped = { at: -1e9, power: 0 };
+  let coming = null;
   let dark = -1e9;
   const marks = [];
   /** Remembers something short that the lamps should show. */
@@ -577,15 +578,51 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     marks.push({ type, at: position(), value, color });
     marks.splice(0, marks.length - 12);
   }
-  lampBoard = createLampBoard(kit);
-  lights = createLightShow(kit, deckLights(follow, recipes), lampBoard, () => {
+  /** Only one browser may measure the sound for everybody: the one of the host, at a computer. */
+  const hearing = () => Boolean(!kit.touch && kit.info.players.find(({ id }) => id === kit.myId)?.host && sounding() && mixer.ready());
+  const BANDS = [[1, 5], [6, 60], [90, 340]];
+  const ranges = [0, 1, 2, 3].map(() => looks.autoLevel());
+  const heardBins = new Uint8Array(512);
+  let ear = null;
+  let heard = null;
+  setInterval(() => {
+    const { lamps, strip } = kit.info;
+    const listens = ({ mode, dim, hue, by }) => mode === 1 && ((dim > 1 && dim < 6) || (hue > 1 && by > 1 && by < 6));
+    if (!strip || !(lightDesk.shown() || [strip, ...lamps].some(listens)) || !hearing()) {
+      heard = null;
+      return;
+    }
+    if (!ear) {
+      ear = kit.audio.ctx.createAnalyser();
+      ear.fftSize = 1024;
+      ear.smoothingTimeConstant = 0;
+      mixer.analyser.connect(ear);
+    }
+    ear.getByteFrequencyData(heardBins);
+    const raw = BANDS.map(([from, to]) => heardBins.subarray(from, to).reduce((sum, value) => sum + value, 0) / (to - from) / 255);
+    // The volume counts bass, mids and highs alike.
+    raw.push((raw[0] + raw[1] + raw[2]) / 3);
+    heard = raw.map((value, i) => Math.round(ranges[i](value, 0.033) * 100) / 100);
+    kit.send({ t: 'levels', v: heard });
+  }, 33);
+  const levels = () => {
+    const step = Math.floor(position());
+    return [kit.info.decks && follow.harmony(kit.info, step).deck >= 0 ? 1 : 0, ...(heard ?? state?.l ?? [0, 0, 0, 0])];
+  };
+  lightDesk = createLightDesk(kit, looks, {
+    wled: () => lights.wled, enter: () => lights.enter(), preview: (look, id) => lights.preview(look, id), levels, now: position, hearing,
+  });
+  lights = createLightShow(kit, deckLights(follow, recipes), looks, lightDesk.toggle, levels, (id) => state?.h?.[id] ?? 0, () => {
     if (!kit.info.decks || offset === null) {
       return null;
     }
     const now = position();
     const { drop } = kit.info;
-    if (drop && now >= drop.at) {
-      Object.assign(dropped, drop);
+    // The server forgets the drop when it happens, so it has to be noted before.
+    coming = drop ?? coming;
+    if (coming && now >= coming.at) {
+      Object.assign(dropped, coming);
+      coming = null;
     }
     return { info: kit.info, now, stems: desk.stems, hype: state?.hype ?? 0.5, dropped, marks, dark };
   });
@@ -606,6 +643,12 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       wipe: { icon: '🗑', label: 'Löschen', name: 'Eigene Aufnahme löschen', color: '#b79bff', start: () => kit.send({ t: 'wipe' }), on: () => false },
       voice: { icon: '🎹', label: 'Instrument', name: 'Nächstes Instrument', color: '#ff7ad9', start: () => chooseVoice(voice + 1), text: () => VOICES[voice].split(' ')[1] },
       slower: { icon: '🐢', label: 'Tempo −', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: -1 }) },
+      light: { icon: '💡', label: 'Lichtpult', color: '#ffe27a', start: lightDesk.toggle, on: lightDesk.shown },
+      black: { icon: '⬛', label: 'Blackout', name: 'Licht: Blackout', color: '#ffffff', start: lightDesk.black, on: () => kit.info.black },
+      ...Object.fromEntries(Object.keys(looks.PRESETS).map((name, i) => {
+        const [icon, ...words] = name.split(' ');
+        return [`look${i}`, { icon, label: words.join(' '), name: `Licht: ${words.join(' ')}`, color: '#ffe27a', start: () => lightDesk.use(name) }];
+      })),
       pace: { icon: '⏳', label: 'Akkordtempo', name: 'Akkorde über 1 oder 2 Takte', color: '#c86bff', start: () => kit.send({ t: 'pace', n: kit.info.pace === 2 ? 1 : 2 }), on: () => kit.info.pace === 2, text: () => (kit.info.pace === 2 ? '2 Takte' : '1 Takt') },
       chords: { icon: '🎼', label: 'Akkorde', name: 'Akkorde anzeigen', color: '#c86bff', start: chords.toggle, on: chords.shown },
       faster: { icon: '🐇', label: 'Tempo +', color: '#c86bff', start: () => kit.send({ t: 'tempo', v: 1 }) },
@@ -627,7 +670,6 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     let asked = 0;
     createGear(kit, gear, {
       actions,
-      wled: lights.wled,
       ready: () => Boolean(kit.myId && kit.info.decks),
       lead: () => kit.info.lead ?? 0,
       turn,
@@ -638,6 +680,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
           unsent.set('tempo', { t: 'tempo', bpm });
         }
       },
+      light: lightDesk.bright,
       level(key, value) {
         // A little rest at the start, so that a knob turned down is really off.
         const v = Math.max(0, (value - 0.04) / 0.96);
@@ -663,6 +706,22 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   picker.accept = 'audio/*,.mp3,.m4a,.ogg,.wav,.flac';
   let target = 0;
   let notice = '';
+  const shelf = createShelf();
+  /** Own songs that this browser keeps. */
+  let kept = [];
+  let forgetting = 0;
+  let loading = false;
+  async function readShelf() {
+    // Without storage the game works as before, own songs are just gone after the round.
+    kept = await shelf.list().catch(() => []);
+    if (!$('crate').hidden) {
+      renderCrate();
+    }
+  }
+  readShelf();
+  /** The server shortens names, so both sides have to look at the same part. */
+  const titleOf = (name) => [...name.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 40).join('') || 'Ohne Namen';
+  const same = (song, own) => song.name === own.name && Math.abs(song.bpm - own.bpm) < 0.001 && song.root === own.root;
   $('crate').addEventListener('click', (event) => {
     if (event.target === $('crate')) {
       $('crate').hidden = true;
@@ -672,19 +731,37 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
   function openCrate(d) {
     target = d;
     notice = '';
+    forgetting = 0;
     renderCrate();
     $('crate').hidden = false;
   }
 
+  /** Button that takes a song off the shelf. It asks once more, because the file may not be at hand any longer. */
+  function forgetButton(song) {
+    const button = kit.element('button', forgetting === song.key ? 'Wirklich löschen?' : '🗑');
+    button.ariaLabel = `${song.name} aus diesem Browser löschen`;
+    button.addEventListener('click', async () => {
+      if (forgetting !== song.key) {
+        forgetting = song.key;
+        renderCrate();
+        return;
+      }
+      forgetting = 0;
+      await shelf.remove(song.key).catch(() => {});
+      readShelf();
+    });
+    return button;
+  }
+
   function renderCrate() {
-    const row = (id, name, detail, color) => {
+    const row = (id, name, detail, color, act) => {
       const button = document.createElement('button');
       button.style.setProperty('--c', color);
       button.append(kit.element('i', ''), kit.element('span', name), kit.element('small', detail));
-      button.addEventListener('click', () => {
+      button.addEventListener('click', act ?? (() => {
         kit.send({ t: 'deck', d: target, act: 'load', song: id });
         $('crate').hidden = true;
-      });
+      }));
       return button;
     };
     const own = (kit.info.crate ?? []).flatMap((song) => {
@@ -695,7 +772,18 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
         button.addEventListener('click', () => kit.send({ t: 'tune', id: song.id, v }));
         return button;
       }));
+      const mine = kept.find((entry) => same(entry, song));
+      if (mine) {
+        tune.append(forgetButton(mine));
+      }
       return [row(song.id, song.name, `${Math.round(song.bpm)} BPM`, OWN_COLOR), tune];
+    });
+    const waiting = kept.filter((song) => !(kit.info.crate ?? []).some((entry) => same(song, entry))).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    const shelved = waiting.map((song) => {
+      const line = kit.element('div', '');
+      line.className = 'kept';
+      line.append(row(0, song.name, `${Math.round(song.bpm)} BPM`, OWN_COLOR, () => bringKept(song)), forgetButton(song));
+      return line;
     });
     const add = kit.element('button', '📁 Eigene Musikdatei laden (MP3 und andere)');
     add.className = 'own';
@@ -707,7 +795,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     const title = kit.element('h2', `Platte für Deck ${'AB'[target]}`);
     title.className = 'big';
     $('crate').firstElementChild.replaceChildren(
-      title, ...own, add, kit.element('p', notice || 'Tempo und Tonart werden erkannt. Die Datei hören nur Leute in eurer Lobby, danach ist sie weg. Klingt sie daneben, hilft „Takt“.'),
+      title, ...own, ...shelved, add, kit.element('p', notice || 'Tempo, Tonart und Akkorde werden erkannt. Eigene Songs bleiben in diesem Browser gespeichert, hören können sie nur Leute in eurer Lobby. Klingt einer daneben, hilft „Takt“.'),
       ...SONGS.map((song, id) => row(id, song.name, `${song.style}, ${song.bpm} BPM`, song.color)), close,
     );
   }
@@ -744,18 +832,54 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
     return { data, mono, peaks };
   }
 
+  /** Hands a file to everybody in the lobby and puts it on the deck. Returns whether that worked. */
+  async function bring(bytes, { data, peaks }, song) {
+    const deck = target;
+    const lobby = new URLSearchParams(location.search).get('lobby') ?? '';
+    const response = await fetch(`/song/platten~${encodeURIComponent(lobby)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok || !answer.id) {
+      tell(response.status === 409 ? 'Alle vier Plätze sind belegt und laufen gerade.' : `Der Server nimmt die Datei nicht an (${response.status}). Vielleicht ist sie zu groß.`);
+      return false;
+    }
+    const { name, bpm, beat, first, root, chords, seconds } = song;
+    files.set(answer.id, { data, peaks });
+    kit.send({ t: 'own', id: answer.id, name, bpm, beat, first, root, chords, seconds });
+    kit.send({ t: 'deck', d: deck, act: 'load', song: answer.id });
+    $('crate').hidden = true;
+    return true;
+  }
+
+  /** Puts a song from the shelf on the deck. */
+  async function bringKept(song) {
+    if (loading || !kit.audio.ctx) {
+      return;
+    }
+    loading = true;
+    try {
+      tell(`Ich hole „${song.name}“ …`);
+      const bytes = await shelf.bytes(song.key);
+      await bring(bytes, await decode(bytes.slice(0)), song);
+    } catch {
+      tell('Der Song ließ sich nicht laden. Lösch ihn hier und wähl die Datei neu aus.');
+    } finally {
+      loading = false;
+    }
+  }
+
   picker.addEventListener('change', async () => {
     const [file] = picker.files;
     picker.value = '';
-    if (!file || !kit.audio.ctx) {
+    if (!file || !kit.audio.ctx || loading) {
       return;
     }
     if (file.size > 25e6) {
       tell('Die Datei ist zu groß, mehr als 25 MB gehen nicht.');
       return;
     }
+    loading = true;
     try {
-      tell('Ich höre rein und suche den Takt …');
+      tell('Ich höre rein und suche Takt und Akkorde …');
       const bytes = await file.arrayBuffer();
       const { data, mono, peaks } = await decode(bytes.slice(0));
       if (data.duration < 8 || data.duration > 1190) {
@@ -765,19 +889,15 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       await new Promise((resolve) => setTimeout(resolve, 30));
       const heard = listenTo(mono, data.sampleRate);
       tell('Gefunden, ich schicke ihn an die anderen …');
-      const lobby = new URLSearchParams(location.search).get('lobby') ?? '';
-      const response = await fetch(`/song/platten~${encodeURIComponent(lobby)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes });
-      const answer = await response.json().catch(() => ({}));
-      if (!response.ok || !answer.id) {
-        tell(response.status === 409 ? 'Alle vier Plätze sind belegt und laufen gerade.' : `Der Server nimmt die Datei nicht an (${response.status}). Vielleicht ist sie zu groß.`);
-        return;
+      const song = { name: titleOf(file.name.replace(/\.\w+$/, '')), ...heard, first: heard.beat, seconds: data.duration, size: file.size };
+      if (!kept.some((entry) => same(entry, song) && entry.size === song.size)) {
+        await shelf.add(song, bytes).then(readShelf, () => kit.feed('Der Browser konnte den Song nicht speichern, er bleibt nur für diese Runde'));
       }
-      files.set(answer.id, { data, peaks });
-      kit.send({ t: 'own', id: answer.id, name: file.name.replace(/\.\w+$/, ''), ...heard, seconds: data.duration });
-      kit.send({ t: 'deck', d: target, act: 'load', song: answer.id });
-      $('crate').hidden = true;
+      await bring(bytes, { data, peaks }, song);
     } catch {
       tell('Damit kann der Browser nichts anfangen. Am sichersten sind MP3-Dateien ohne Kopierschutz.');
+    } finally {
+      loading = false;
     }
   });
 
@@ -797,6 +917,14 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
           .then(decode)
           .then(({ data, peaks }) => files.set(id, { data, peaks, known: true }))
           .catch(() => kit.feed('Ein Song ließ sich nicht laden'));
+      }
+    }
+    // Corrections of the first beat are worth keeping as well.
+    for (const own of kit.info.crate ?? []) {
+      const mine = kept.find((entry) => same(entry, own));
+      if (mine && mine.beat !== own.beat) {
+        mine.beat = own.beat;
+        shelf.update(mine).catch(() => {});
       }
     }
     if (!$('crate').hidden) {
@@ -1392,6 +1520,7 @@ export function runDeck(createKit, createStats, createMixer, listenTo, recipes, 
       moveByKeys(dt);
       renderRecording(now);
       chords.draw(now);
+      lightDesk.draw();
       drawWaves(now);
       drawDisc(0, now);
       drawDisc(1, now);

@@ -133,4 +133,4 @@ server.on('error', (error) => {
   console.error(error.code === 'EADDRINUSE' ? 'Das Hilfsprogramm läuft schon.' : error.message);
   process.exit(1);
 });
-server.listen(PORT, '127.0.0.1', () => console.log(`Bereit für ${allowed}. Im Spiel unter „Controller“ auf „WLED verbinden“ klicken. Beenden mit Strg+C.`));
+server.listen(PORT, '127.0.0.1', () => console.log(`Bereit für ${allowed}. Im Spiel unter „Licht“ auf „WLED verbinden“ klicken. Beenden mit Strg+C.`));

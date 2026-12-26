@@ -11,7 +11,7 @@ export function gearTools() {
   /** What a knob can do, in the order of the menu. */
   const ROLES = {
     scratch: 'Scratch, laufendes Deck', filter: 'Filter, laufendes Deck', cross: 'Überblenden A ↔ B', scratch0: 'Scratch Deck A', scratch1: 'Scratch Deck B',
-    filter0: 'Filter Deck A', filter1: 'Filter Deck B', tempo: 'Tempo (BPM)', echo: 'Echo', saw: 'Säge', none: 'nichts',
+    filter0: 'Filter Deck A', filter1: 'Filter Deck B', tempo: 'Tempo (BPM)', echo: 'Echo', saw: 'Säge', light: 'Helligkeit vom Licht', none: 'nichts',
   };
   const POTS = ['scratch', 'filter', 'cross'];
   /** How calm a knob is: name in the menu and factor for its play. */
@@ -152,7 +152,7 @@ export function gearTools() {
    *
    * @param {string} json - Saved text.
    * @param {string[]} actions - Known actions of the Stream Deck.
-   * @returns {{pots: {role: string, flip: boolean, calm: string}[], pages: string[][], wled: {on: boolean, host: string}, port: any}} Complete settings.
+   * @returns {{pots: {role: string, flip: boolean, calm: string}[], pages: string[][], port: any}} Complete settings.
    */
   function readSettings(json, actions) {
     let raw = null;
@@ -164,7 +164,6 @@ export function gearTools() {
     return {
       pots: Array.from({ length: 16 }, (_, i) => ({ role: Object.hasOwn(ROLES, raw?.pots?.[i]?.role ?? '') ? raw.pots[i].role : POTS[i] ?? 'none', flip: raw?.pots?.[i]?.flip === true, calm: Object.hasOwn(CALM, raw?.pots?.[i]?.calm ?? '') ? raw.pots[i].calm : 'normal' })),
       pages: PAGES.map((page, n) => page.map((action, i) => (actions.includes(raw?.pages?.[n]?.[i]) ? raw.pages[n][i] : action))),
-      wled: { on: raw?.wled?.on === true, host: typeof raw?.wled?.host === 'string' && /^[\w.:-]{0,60}$/.test(raw.wled.host) ? raw.wled.host : '' },
       port: Number.isInteger(raw?.port?.usbVendorId) ? { usbVendorId: raw.port.usbVendorId, usbProductId: raw.port.usbProductId } : null,
     };
   }
@@ -179,7 +178,7 @@ export function gearTools() {
  * @param {any} kit - Shared browser toolkit.
  * @param {any} tools - Result of `gearTools`.
  * @param {{actions: Record<string, {icon: string, label: string, color: string, start: () => void, stop?: () => void, on?: () => boolean, text?: () => string}>,
- *   wled: {connect: () => void, disconnect: () => void, active: () => boolean, status: () => string}, ready: () => boolean, lead: () => number, turn: (key: string, value: number) => void, tempo: (value: number) => void, level: (key: string, value: number) => void, scratch: (deck: number, move: number) => void}} desk - Access to the DJ desk.
+ *   ready: () => boolean, lead: () => number, turn: (key: string, value: number) => void, tempo: (value: number) => void, level: (key: string, value: number) => void, light: (value: number) => void, scratch: (deck: number, move: number) => void}} desk - Access to the DJ desk.
  */
 export function createGear(kit, tools, desk) {
   const VENDOR = 0x0fd9;
@@ -245,6 +244,8 @@ export function createGear(kit, tools, desk) {
         desk.turn('cross', value * 2 - 1);
       } else if (role === 'tempo') {
         desk.tempo(value);
+      } else if (role === 'light') {
+        desk.light(value);
       } else if (LEVELS.includes(role)) {
         desk.level(role, value);
       } else if (role === 'filter') {
@@ -663,35 +664,6 @@ export function createGear(kit, tools, desk) {
     save();
   });
   deckBox.append(element('p', 'Taste hier anklicken oder am Gerät drücken, dann Aktion wählen. Mindestens eine Taste je Seite sollte „Seite“ sein.'));
-  const wledBox = section('WLED-Lampen');
-  const { wled } = desk;
-  const wledConnect = button(wledBox, 'WLED verbinden', () => {
-    settings.wled.on = !wled.active();
-    (settings.wled.on ? wled.connect : wled.disconnect)();
-    save();
-  }, 'main');
-  const wledLine = element('p', '');
-  wledBox.append(wledLine);
-  const wledHelp = element('ol', '');
-  const steps = ['Ein PC im selben Netz wie die Lampen braucht Node.js. ', 'Adresse der Lampe: ', 'Im Ordner mit der Datei starten: '].map((words) => element('li', words));
-  const relay = element('a', 'Hilfsprogramm herunterladen');
-  Object.assign(relay, { href: '/platten/wled-relay.mjs', download: 'wled-relay.mjs' });
-  steps[0].append(relay);
-  const host = element('input', '');
-  Object.assign(host, { type: 'text', placeholder: '192.168.1.50', value: settings.wled.host, maxLength: 60, ariaLabel: 'Adresse der WLED-Lampe' });
-  const command = element('code', '');
-  host.addEventListener('input', () => {
-    settings.wled.host = /^[\w.:-]*$/.test(host.value.trim()) ? host.value.trim() : '';
-    save();
-    refresh();
-  });
-  steps[1].append(host);
-  steps[2].append(command);
-  wledHelp.append(...steps);
-  wledBox.append(wledHelp);
-  if (settings.wled.on) {
-    wled.connect();
-  }
 
   const help = element('a', 'Anleitung und Arduino-Sketch');
   Object.assign(help, { href: 'https://github.com/johnnyjack123/lets-play-together/blob/main/docs/controller.md', target: '_blank', rel: 'noopener' });
@@ -724,9 +696,6 @@ export function createGear(kit, tools, desk) {
       bar.classList.toggle('acts', performance.now() - (knobs[i]?.at ?? -1e9) < 250);
       flip.setAttribute('aria-pressed', settings.pots[i].flip);
     });
-    text(wledLine, wled.status());
-    text(wledConnect, wled.active() ? 'WLED trennen' : 'WLED verbinden');
-    text(command, `node wled-relay.mjs ${location.origin} ${settings.wled.host || '192.168.1.50'}`);
     text(deckLine, device ? 'Verbunden.' : deckNote || 'Nicht verbunden. Das Streamdeck braucht dafür keine Elgato-Software.');
     deckConnect.hidden = Boolean(device);
     keys.forEach((node, i) => {
