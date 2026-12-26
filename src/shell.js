@@ -3,11 +3,11 @@ import { styles } from './styles.js';
 /**
  * Builds the HTML page of a game that uses the shared browser kit.
  *
- * @param {{title: string, script: string, accent: string, shadow: string, tag: string, button: string, help: string, css?: string, extra?: string}} options -
- *   Texts, colors and script path; `extra` is additional markup and must be trusted HTML.
+ * @param {{title: string, script: string, accent: string, shadow: string, tag: string, button: string, help: string, css?: string, extra?: string, links?: string}} options -
+ *   Texts, colors and script path; `extra` and `links` are additional markup and must be trusted HTML.
  * @returns {string} The complete HTML document.
  */
-export function gamePage({ title, script, accent, shadow, tag, button, help, css = '', extra = '' }) {
+export function gamePage({ title, script, accent, shadow, tag, button, help, css = '', extra = '', links = '' }) {
   return `<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -44,7 +44,7 @@ ${extra}
     <input id="name" maxlength="14" autocomplete="off" spellcheck="false" aria-label="Dein Name" placeholder="Dein Name">
     <button id="go">${button}</button>
   </form>
-  <div class="links"><a href="/lobby" data-lobby>Zur Lobby</a><a href="/#freunde" data-friends>Freunde</a><a href="#" data-news>Benachrichtigungen</a><a id="account" href="/konto">Konto</a></div>
+  <div class="links"><a href="/lobby" data-lobby>Zur Lobby</a><a href="/#freunde" data-friends>Freunde</a><a href="#" data-news>Benachrichtigungen</a><a id="account" href="/konto">Konto</a>${links}</div>
   <div id="status" role="status"></div>
   <div class="info">
     <p>${help}</p>
